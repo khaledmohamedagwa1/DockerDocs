@@ -1,0 +1,37 @@
+<svg width="980" height="620" viewBox="0 0 980 620" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Base disk and differential disks</title>
+  <desc id="desc">A shared read-only base VHD is used by multiple virtual machines, with each VM writing only its own changes to a small AVHD differencing disk. Snapshots add more layers on top.</desc>
+  <rect width="980" height="620" rx="24" fill="#F8FAFC"/>
+  <rect x="44" y="40" width="892" height="536" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <text x="490" y="86" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#0F172A">Differential Disks</text>
+  <text x="490" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#475569">Store the base once, then keep only per-VM changes on top</text>
+  <rect x="145" y="448" width="690" height="70" rx="16" fill="#334155"/>
+  <text x="490" y="477" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="700" fill="#FFFFFF">Shared Base Disk: web-server.vhd</text>
+  <text x="490" y="503" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#CBD5E1">Read-only OS, runtime, tools, standard configuration</text>
+  <rect x="116" y="260" width="210" height="138" rx="16" fill="#DBEAFE" stroke="#2563EB" stroke-width="3"/>
+  <rect x="141" y="310" width="160" height="38" rx="9" fill="#2563EB"/>
+  <text x="221" y="335" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">VM 1 .avhd</text>
+  <text x="221" y="291" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#1E3A8A">VM 1</text>
+  <text x="221" y="374" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#1E40AF">Only VM 1 changes</text>
+  <rect x="385" y="260" width="210" height="138" rx="16" fill="#CCFBF1" stroke="#0F766E" stroke-width="3"/>
+  <rect x="410" y="310" width="160" height="38" rx="9" fill="#0F766E"/>
+  <text x="490" y="335" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">VM 2 .avhd</text>
+  <text x="490" y="291" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#134E4A">VM 2</text>
+  <text x="490" y="374" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#0F766E">Only VM 2 changes</text>
+  <rect x="654" y="228" width="210" height="170" rx="16" fill="#FEF3C7" stroke="#D97706" stroke-width="3"/>
+  <rect x="679" y="250" width="160" height="34" rx="8" fill="#F97316"/>
+  <text x="759" y="272" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF">Snapshot layer</text>
+  <rect x="679" y="310" width="160" height="38" rx="9" fill="#D97706"/>
+  <text x="759" y="335" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">VM 3 .avhd</text>
+  <text x="759" y="214" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#78350F">VM 3</text>
+  <text x="759" y="374" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#92400E">Diff plus snapshots</text>
+  <path d="M221 398V448" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <path d="M490 398V448" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+  <path d="M759 398V448" stroke="#D97706" stroke-width="4" stroke-linecap="round"/>
+  <path d="M208 435L221 448L234 435" stroke="#2563EB" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M477 435L490 448L503 435" stroke="#0F766E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M746 435L759 448L772 435" stroke="#D97706" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="216" y="156" width="548" height="42" rx="21" fill="#FEE2E2"/>
+  <text x="490" y="183" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#991B1B">Writes go to the small .avhd layer. Reads fall back to the shared .vhd.</text>
+  <text x="490" y="555" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#475569">Disk footprint = 1 shared base disk + N small differencing disks.</text>
+</svg>

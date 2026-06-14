@@ -1,0 +1,128 @@
+---
+title: The Rise of Virtualization
+description: Hypervisors, hardware vs OS virtualization, and the definition of a VM.
+---
+
+import { Callout } from 'nextra/components'
+
+# The Rise of Virtualization
+
+To slice one physical server into many isolated "machines", a new concept had to emerge: **virtualization**.
+
+Virtualization didn't appear all at once — it grew in layers, starting from the hardware and moving up the stack.
+
+## 1. Hardware Virtualization
+
+The first step was to virtualize the **physical resources** of the server so that they could be shared and divided between multiple guests:
+
+- **CPU virtualization** — give each guest the illusion of having its own dedicated CPU(s), while the real CPU is time-shared between them.
+- **Memory virtualization** — each guest sees its own contiguous RAM, even though the real RAM is partitioned behind the scenes.
+- **Storage virtualization** — virtual disks backed by files or volumes on the real disk.
+- **Network virtualization** — virtual NICs, virtual switches, and virtual networks, so each guest behaves as if it has its own network card.
+
+This layer is handled by the **hypervisor** — a piece of software (or firmware) that sits between the hardware and the guests and divides the real resources among them.
+
+## 2. OS Virtualization
+
+Once the hardware was virtualized, the next step was natural: run a **full, independent operating system** on top of each virtualized hardware slice.
+
+Each of these isolated environments — with its own virtual hardware **and** its own OS — is what we call a **Virtual Machine**.
+
+---
+
+## What Do We Need to Make Virtualization Work?
+
+Virtualization doesn't happen on its own. To actually do it in practice, we need **two main building blocks**:
+
+### 1. The Hypervisor Layer
+
+<Callout type="info" emoji="🛠️">
+  A **hypervisor** (also called a *Virtual Machine Monitor / VMM*) is the software (or firmware) layer that sits directly between the **physical hardware** and the **virtual machines**. It is the component responsible for **hardware virtualization** — it takes the real CPU, memory, disk and network and divides them into isolated virtual resources that each VM can use as if it owned them.
+</Callout>
+
+The hypervisor is what makes it possible for many VMs — each with its own OS — to share **one** physical server safely and efficiently.
+
+There are two common types:
+
+| Type                    | Where it runs                                        | Examples                                 |
+| ----------------------- | ---------------------------------------------------- | ---------------------------------------- |
+| **Type 1 — Bare-metal** | Runs directly on the hardware, no host OS underneath | VMware ESXi, Microsoft Hyper-V, Xen, KVM |
+| **Type 2 — Hosted**     | Runs as an app on top of a normal host OS            | VMware Workstation, Oracle VirtualBox    |
+
+### 2. The Management Software
+
+The hypervisor *can* create and run VMs, but on its own it gives you a very low-level interface. In real environments, you also need **software that lets people actually work with VMs** — create them, configure them, operate them, monitor them.
+
+This is the part used by the **DevOps** workflow, and it really splits into two halves:
+
+**Dev side — building the VM**
+
+This is the *creation* side. It answers:
+
+- Which **operating system** should this VM run?
+- What **CPU / RAM / disk / network** should it have?
+- What **dependencies, packages and configuration** should be installed?
+- How do we **define and build** the VM image in a repeatable way?
+
+**Ops side — operating the VM**
+
+This is the *administration* side. It answers:
+
+- **Start / stop / restart** the VM
+- **Move** (migrate) it from one host to another
+- **Backup** and **restore** it
+- **Snapshot** and roll back
+- **Monitor** its health, performance, resource usage
+- Manage **networking, storage, and access** for it
+
+A platform like **VMware vSphere / vCenter** is a classic example: it sits on top of the hypervisor and gives teams a single place to **build, run, move, back up and monitor** their entire fleet of VMs.
+
+<Callout type="info" emoji="🧠">
+  So: the **hypervisor** makes virtualization technically *possible*, and the **management software** makes it *usable* at scale by real teams.
+</Callout>
+
+---
+
+## What Is a Virtual Machine?
+
+<Callout type="info" emoji="📦">
+  A **Virtual Machine (VM)** is a software-based emulation of a complete computer. It runs its own **guest operating system** on top of **virtualized hardware** provided by a **hypervisor**, and behaves exactly like a real physical machine — from the point of view of the OS and the apps running inside it.
+</Callout>
+
+A single physical server can now host **many VMs** side-by-side. Each VM has:
+
+- its own OS (Linux, Windows, etc. — they can even be different)
+- its own kernel
+- its own users, processes, filesystem, and network stack
+- its own slice of CPU, RAM, disk, and network
+
+```mermaid
+flowchart TB
+    HW[Physical Hardware]
+    HOST[Host OS]
+    HYP[Hypervisor]
+    subgraph VMS["Virtual Machines"]
+        direction LR
+        V1["VM 1<br/>Guest OS + Kernel<br/>+ libs + App"]
+        V2["VM 2<br/>Guest OS + Kernel<br/>+ libs + App"]
+        V3["VM 3<br/>Guest OS + Kernel<br/>+ libs + App"]
+    end
+    HW --> HOST --> HYP --> V1
+    HYP --> V2
+    HYP --> V3
+```
+
+## What This Gave Us
+
+By introducing this layer, virtualization solved most of the pain points of the physical-server era:
+
+- **Better resource utilization** — one powerful server runs many VMs instead of sitting idle.
+- **No more "one app, one server"** — multiple apps can live on the same hardware without stepping on each other.
+- **Strong isolation** — if one VM crashes, the others keep running. The hypervisor keeps them apart.
+- **Faster provisioning** — spinning up a new VM is minutes, not weeks of buying and racking hardware.
+- **Portability** — a VM is just a set of files. You can snapshot it, clone it, move it to another host.
+- **Cost savings** — fewer physical servers, less power, less cooling, less rack space.
+
+This is the world most of us still work in today: data centers and clouds full of VMs, each running its own OS and its own apps.
+
+But — as we'll see next — VMs solved the **hardware problem**, not the **application problem**. And that's where [the VM tax](/concepts/vm-tax) comes in.

@@ -1,0 +1,178 @@
+---
+title: Commit Workflow
+description: The Docker ↔ Git mental model, with a full scenario.
+---
+
+import { Callout } from 'nextra/components'
+
+# Docker Is Like Git — the Mental Model
+
+If you've used Git, the next set of commands will feel surprisingly familiar. Docker's images are versioned, layered, and *content-addressed*, just like Git commits.
+
+## The Git ↔ Docker Analogy
+
+| Git concept                 | Docker equivalent                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------- |
+| **Working directory**       | Container's **writable layer** (the changes you make at runtime)                        |
+| **`git diff`**              | **`docker container diff`** — see what changed in the writable layer                    |
+| **`git commit`**            | **`docker container commit`** — freeze those changes into a new immutable layer / image |
+| **Git commit hash**         | Image's **SHA256 digest** (also content-addressed)                                      |
+| **`git log`**               | **`docker image history`** — list of layers that built up to this image                 |
+| **Branch / tag**            | Image **tag** (e.g. `myapp:1.0`)                                                        |
+| **Remote repo (GitHub)**    | **Registry** (Docker Hub, GHCR, GitLab, …)                                              |
+| **`git push` / `git pull`** | **`docker image push` / `docker image pull`**                                           |
+
+Same mental shape — *content-addressed, immutable snapshots, with a remote you push and pull from.*
+
+```mermaid
+flowchart LR
+    WD["Container writable layer<br/>(your runtime changes)"]
+    DIFF["docker container diff"]
+    COMMIT["docker container commit<br/>→ new image"]
+    PUSH["docker image push<br/>→ registry"]
+    WD --> DIFF --> COMMIT --> PUSH
+```
+
+---
+
+# `docker container commit` — Save Changes as a New Image
+
+We'll start from a plain Alpine container, install `curl` inside it, **commit** that change as a new image, and then use the new image.
+
+## Step 1 — Start a Fresh Container
+
+```bash
+docker container run -it --name lab alpine
+```
+
+You're inside Alpine. Confirm there's no `curl` yet:
+
+```bash
+/ # curl --version
+sh: curl: not found
+```
+
+## Step 2 — Make Some Changes Inside
+
+```bash
+/ # apk add --no-cache curl
+/ # curl --version
+curl 8.5.0 ...
+```
+
+That `apk add` wrote new files into the container's **writable layer** — exactly like editing files in a Git working directory.
+
+Exit out:
+
+```bash
+/ # exit
+```
+
+The container is now **stopped** (`Exited 0`), but its writable layer is **still on disk**.
+
+## Step 3 — See What Changed (`docker container diff`)
+
+```bash
+docker container diff lab
+```
+
+Output looks like:
+
+```text
+A /usr/bin/curl
+A /usr/lib/libcurl.so.4
+C /var/cache/apk
+...
+```
+
+The prefixes (just like `git diff` markers):
+
+| Code  | Meaning          |
+| ----- | ---------------- |
+| **A** | **A**dded file   |
+| **C** | **C**hanged file |
+| **D** | **D**eleted file |
+
+This is the **set of changes** that would become a new layer if you committed.
+
+## Step 4 — Commit the Changes
+
+```bash
+docker container commit lab alpine-curl:1.0
+```
+
+Two things to notice:
+
+- **`lab`** = the source container.
+- **`alpine-curl:1.0`** = the **name:tag** of the new image you're creating.
+
+Behind the scenes, Docker:
+
+1. Freezes the writable layer into a new **read-only layer**.
+2. Stacks it on top of the original Alpine image's layers.
+3. Hashes the result into a brand-new **SHA256 digest**.
+4. Registers that as `alpine-curl:1.0` in your local image store.
+
+It just became a real, reusable image.
+
+You can also attach a message and metadata, very `git commit -m`-like:
+
+```bash
+docker container commit \
+  -m "add curl" \
+  -a "Romyo <r.cortbawi@everteam-gs.com>" \
+  lab alpine-curl:1.0
+```
+
+## Step 5 — Verify
+
+```bash
+docker image ls
+# alpine-curl   1.0    9a3f...   3 seconds ago    9.2MB
+
+docker image history alpine-curl:1.0
+# the new layer shows on top, with your "add curl" comment
+```
+
+## Step 6 — Use the New Image
+
+Run a brand-new container from your customized image:
+
+```bash
+docker container run --rm alpine-curl:1.0 curl --version
+# curl 8.5.0 ...
+```
+
+`curl` is there from the moment the container starts — because it lives **inside the image now**, not just inside one container's writable layer.
+
+## Step 7 — (Optional) Push It to a Registry
+
+```bash
+docker image tag  alpine-curl:1.0  ghcr.io/<owner>/alpine-curl:1.0
+docker image push                  ghcr.io/<owner>/alpine-curl:1.0
+```
+
+Now anyone can `docker pull ghcr.io/<owner>/alpine-curl:1.0` and get exactly that snapshot — same SHA256, same files, same behavior.
+
+---
+
+## When *Not* to Use `docker container commit`
+
+Even though `commit` works and feels natural after Git, in production you'll almost always **build images from a `Dockerfile`**, not from committed containers. Why:
+
+| Problem with `commit`                                                | Why `Dockerfile` wins                            |
+| -------------------------------------------------------------------- | ------------------------------------------------ |
+| The image's content depends on **what you happened to type by hand** | The build is a **script** anyone can rerun       |
+| No record of *how* the image was made                                | The `Dockerfile` **is** the record               |
+| Hard to reproduce                                                    | One file → identical image every time            |
+| Easy to accidentally bake in secrets, tmp files, shell history       | Builds are clean, intentional, reviewable in PRs |
+
+<Callout type="info" emoji="🧠">
+  Think of `docker container commit` like `git commit` made by manually copying files into the repo — it works, but it's not the way you'd actually develop software. The proper "source code" for an image is its **Dockerfile**.
+</Callout>
+
+`commit` is still genuinely useful for:
+
+- **Quick experiments / snapshots** — "save the current state of my sandbox before I break something."
+- **Forensics / debugging** — capture a misbehaving container's exact state to inspect later.
+- **One-off conversions** — turn a hand-built dev box into an image, then transcribe what you did into a Dockerfile.

@@ -1,0 +1,485 @@
+---
+title: Volumes & Persistent Data
+description: How data survives the lifecycle of a container — volumes, bind mounts, and tmpfs.
+---
+
+import { Callout } from 'nextra/components'
+
+# Volumes and Persistent Data — A Teaching Guide
+
+The answer to: *"OK, the container dies. Where does my data go?"*
+
+## 1. Why This Section Matters
+
+A theme that's run through every previous section: **containers are immutable, ephemeral, and disposable.** That's exactly what makes them great — until you have a database, a user upload, a log file, or any other byte you can't afford to lose when the container is replaced.
+
+## 2. Two Kinds of Data — Persistent vs Non-Persistent
+
+Every running container produces two very different kinds of data:
+
+| Kind                 | Lives in                       | Dies when                                         | Examples                                                       |
+| -------------------- | ------------------------------ | ------------------------------------------------- | -------------------------------------------------------------- |
+| **Non-persistent**   | The container's writable layer | The container is **removed**                      | Temp files, cached HTTP responses, build artifacts of a one-shot job |
+| **Persistent**       | A **volume** (or bind mount, or `tmpfs`) | When you say so — independent of any container | Database files, user uploads, configuration, logs you want to keep |
+
+Most apps need both. Docker gives you separate primitives for each.
+
+## 3. The Writable Layer — What Dies With the Container
+
+Every container is created by adding a **thin read-write layer** on top of the read-only image's layers. Anything the running process writes — touching `/etc/...`, creating `/tmp/blah`, modifying a file — happens **in this writable layer**.
+
+```mermaid
+flowchart TB
+    subgraph CTR["Container (running)"]
+        WL["Writable layer<br/>(ephemeral — dies with the container)"]
+    end
+    subgraph IMG["Image (read-only)"]
+        L3[Layer 3] --- L2[Layer 2] --- L1["Layer 1 (base)"]
+    end
+    WL --- L3
+```
+
+This writable layer goes by many names: **local storage**, **ephemeral storage**, **graphdriver storage**. They all mean the same thing.
+
+Where does it live on disk?
+
+| Host OS | Path                                       |
+| ------- | ------------------------------------------ |
+| Linux   | `/var/lib/docker/<storage-driver>/...`     |
+| Windows | `C:\ProgramData\Docker\windowsfilter\...`  |
+
+It's managed by the **storage driver** (`overlay2` on modern Linux, `aufs` historically, `windowsfilter` on Windows). And — this is the crucial part — **it is created when the container is created and deleted when the container is removed.**
+
+<Callout type="warning" emoji="⚠️">
+  Anything you write inside the container that isn't on a mounted volume is gone the moment `docker container rm` runs.
+</Callout>
+
+That's why we need volumes.
+
+## 4. Three Ways to Persist Data in Docker
+
+Docker exposes three different mechanisms for persistent / external data. They look similar from inside the container — they all show up as a directory — but their tradeoffs are very different.
+
+```mermaid
+flowchart LR
+    CTR["Container /data"]
+    VOL[("Volume<br/>(Docker-managed)")]
+    BIND[("Bind mount<br/>(host path)")]
+    TMP[("tmpfs<br/>(host RAM)")]
+    CTR --> VOL
+    CTR --> BIND
+    CTR --> TMP
+```
+
+| Type            | Managed by         | Survives container `rm`? | Use when                                                              |
+| --------------- | ------------------ | ------------------------ | --------------------------------------------------------------------- |
+| **Volume**      | Docker             | ✅                       | The default. Databases, user data, anything you don't want to lose.   |
+| **Bind mount**  | The host           | ✅ (it's a host file)    | Mounting source code into a dev container, config files, sharing host folders. |
+| **`tmpfs`**     | The host kernel (RAM) | ❌ (RAM-only)          | Sensitive scratch data (secrets being processed, temp work), super-fast I/O. |
+
+The rest of this guide focuses on **volumes** (the recommended way), then covers bind mounts and `tmpfs` briefly.
+
+## 5. Volumes — the Recommended Way
+
+A **volume** is an independent, Docker-managed storage object. It exists **outside the container's writable layer** and **outside the union filesystem** — it's just a directory the daemon owns on the host, mounted into one or more containers as needed.
+
+The lifecycle in 6 steps:
+
+1. **Create** a volume.
+2. **Create** a container.
+3. **Mount** the volume into a directory inside the container.
+4. **Anything written to that directory** is stored in the volume — not the container's writable layer.
+5. **Read it back** any time, from the same container or a different one.
+6. **Delete the container** → the volume and its data **still exist**.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Y as You
+    participant V as Volume "data"
+    participant C1 as Container c1
+    participant C2 as Container c2
+    Y->>V: docker volume create data
+    Y->>C1: run --mount source=data,target=/vol …
+    C1->>V: write /vol/file1
+    Y->>C1: docker container rm -f c1
+    Note over V: Data still on disk ✔
+    Y->>C2: run --mount source=data,target=/vol …
+    C2->>V: read /vol/file1 ✔
+```
+
+Why volumes (vs. just writing into the container):
+
+- **Decoupled lifecycle** — the volume outlives any single container.
+- **Sharable** — multiple containers can mount the same volume simultaneously.
+- **Pluggable backends** — the default `local` driver stores on the host, but **drivers exist for cloud storage, NAS, SAN**, etc. The container doesn't care.
+- **Easy backup / restore** — it's just a directory the daemon manages; you can mount it into a backup container that tars it up.
+
+## 6. The `docker volume …` Command Namespace
+
+Same pattern as every other Docker object:
+
+```bash
+docker volume create        # create a new volume
+docker volume ls            # list volumes
+docker volume inspect       # full JSON
+docker volume rm            # delete a specific volume
+docker volume prune         # delete every unused volume
+docker plugin install       # install a 3rd-party volume driver
+docker plugin ls            # list installed plugins
+```
+
+## 7. Creating and Inspecting a Volume
+
+```bash
+docker volume create myvol
+docker volume ls
+```
+
+Sample output:
+
+```text
+DRIVER    VOLUME NAME
+local     myvol
+```
+
+Now inspect it:
+
+```bash
+docker volume inspect myvol
+```
+
+```json
+[
+  {
+    "CreatedAt": "2026-06-10T17:44:34Z",
+    "Driver": "local",
+    "Labels": {},
+    "Mountpoint": "/var/lib/docker/volumes/myvol/_data",
+    "Name": "myvol",
+    "Options": {},
+    "Scope": "local"
+  }
+]
+```
+
+Two key fields:
+
+- **`Mountpoint`** — the actual directory on the **host** where the volume's data is stored. You can `cd` there with `sudo` and look at the files.
+- **`Scope: local`** — only containers running on this Docker host can mount this volume.
+
+## 8. Volume Drivers — `local` and Beyond
+
+The default driver is **`local`**, which writes to the host filesystem under `/var/lib/docker/volumes/`. That's perfect for single-host setups.
+
+For production, you'll often want something fancier. Volume drivers exist for:
+
+- **Cloud storage** — AWS EBS, GCE Persistent Disk, Azure Disk
+- **NAS / SAN** — NFS, iSCSI, GlusterFS, Ceph
+- **Container-native** — Portworx, Longhorn, Rook
+
+Install one as a Docker plugin:
+
+```bash
+docker plugin install vieux/sshfs               # example
+docker plugin ls
+
+docker volume create -d vieux/sshfs \
+    -o sshcmd=user@remote:/data \
+    -o password=secret \
+    myremote
+```
+
+Then mount `myremote` into any container — the application sees a regular directory; the bytes live on the remote host.
+
+## 9. Mounting a Volume into a Container
+
+There are two flag families that do the same thing: **`--mount`** (modern, explicit) and **`-v` / `--volume`** (older, concise).
+
+```bash
+# --mount (recommended)
+docker container run -d --name voltainer \
+    --mount source=bizvol,target=/vol \
+    alpine sleep 1d
+
+# -v (the classic)
+docker container run -d --name voltainer \
+    -v bizvol:/vol \
+    alpine sleep 1d
+```
+
+What happens:
+
+- If the named volume `bizvol` doesn't exist, Docker **auto-creates** it with the default driver.
+- Inside the container, `/vol` is a regular directory — applications don't know (or care) that it's backed by a volume.
+- Everything written under `/vol` goes to the volume, not the container's writable layer.
+
+```mermaid
+flowchart LR
+    HOST["Host:<br/>/var/lib/docker/volumes/bizvol/_data"]
+    VOL[("Volume bizvol")]
+    CTR["Container:<br/>/vol"]
+    HOST === VOL === CTR
+```
+
+## 10. `--mount` vs `-v` — Which to Use
+
+|                                          | `--mount`                                          | `-v` / `--volume`                       |
+| ---------------------------------------- | -------------------------------------------------- | --------------------------------------- |
+| Syntax                                   | Key=value pairs (explicit)                         | Colon-separated (concise)               |
+| Type                                     | `type=volume\|bind\|tmpfs` (required for non-volume) | Inferred from path shape              |
+| Auto-creates host paths for bind mounts  | ❌ (errors if missing — safer)                     | ✅ (silently creates a directory)      |
+| Readability                              | Verbose, self-documenting                          | Compact                                 |
+| Modern Docker / Compose recommendation   | ✅                                                 | Still works                             |
+
+```bash
+# --mount with each option named explicitly
+docker run -d \
+    --mount type=volume,source=db-data,target=/var/lib/postgresql/data \
+    postgres
+
+# -v with the same effect
+docker run -d -v db-data:/var/lib/postgresql/data postgres
+
+# Read-only mount
+docker run -d --mount source=conf,target=/etc/app,readonly nginx
+docker run -d -v conf:/etc/app:ro nginx
+```
+
+<Callout type="info" emoji="💡">
+  Default to `--mount` in scripts and Dockerfiles. It's self-explanatory and refuses to silently auto-create things you didn't expect. `-v` is fine for quick interactive runs.
+</Callout>
+
+## 11. Worked Walk-through — Volume That Survives the Container
+
+End-to-end demo: create a container with a volume, write data, kill the container, prove the data is still there, attach a new container.
+
+```bash
+# 1. Create a container with a volume mounted at /vol
+docker container run -dit --name voltainer \
+    --mount source=bizvol,target=/vol \
+    alpine
+
+# 2. Confirm the volume was auto-created
+docker volume ls
+# DRIVER    VOLUME NAME
+# local     bizvol
+```
+
+Now write some data inside:
+
+```bash
+docker container exec -it voltainer sh
+# inside the container:
+echo "I Think Therefore I Am" > /vol/file1
+cat /vol/file1
+exit
+```
+
+Try removing the volume *while a container is using it* — Docker refuses:
+
+```bash
+docker volume rm bizvol
+# Error: volume is in use by a container ✔
+```
+
+Force-remove the container — **the volume survives**:
+
+```bash
+docker container rm voltainer -f
+docker volume ls
+# DRIVER    VOLUME NAME
+# local     bizvol         ← still here
+
+# Confirm the file is still on the host
+sudo ls -l /var/lib/docker/volumes/bizvol/_data/
+# -rw-r--r--  1 root root  24 file1
+```
+
+Now spin up a **completely new container** and attach the same volume:
+
+```bash
+docker run -dit --name hellcat \
+    --mount source=bizvol,target=/vol \
+    alpine
+
+docker container exec -it hellcat cat /vol/file1
+# I Think Therefore I Am ✔
+```
+
+That's the whole point: **the data is decoupled from any single container**.
+
+## 12. Sharing One Volume Across Multiple Containers
+
+Volumes can be mounted into **multiple containers at the same time** — that's how a sidecar pattern works (e.g. an app writes logs; a log-shipper reads them).
+
+```bash
+docker volume create shared-logs
+
+docker run -d --name app \
+    --mount source=shared-logs,target=/var/log/app \
+    myapp:1.0
+
+docker run -d --name shipper \
+    --mount source=shared-logs,target=/logs,readonly \
+    fluentbit
+```
+
+```mermaid
+flowchart LR
+    APP[Container: app] -- writes --> V[(shared-logs)]
+    V -- reads --> SH[Container: shipper]
+```
+
+Mount the volume **read-only** (`readonly` for `--mount`, `:ro` for `-v`) in the reader to prevent accidental writes.
+
+<Callout type="warning" emoji="⚠️">
+  Two writers on the same volume is a **distributed-systems problem**. Make sure your apps coordinate (separate subdirectories, file locks, append-only logs) — Docker can't make a non-thread-safe app suddenly thread-safe.
+</Callout>
+
+## 13. Bind Mounts — When the File Lives on the Host
+
+A **bind mount** maps a **specific host path** into the container. Unlike a volume, the file already exists on the host (or you want it to), and you're just exposing it inside the container.
+
+```bash
+docker run -d --name web \
+    --mount type=bind,source=/srv/nginx/conf,target=/etc/nginx/conf.d,readonly \
+    -p 80:80 nginx
+
+# Or with -v:
+docker run -d --name web \
+    -v /srv/nginx/conf:/etc/nginx/conf.d:ro \
+    -p 80:80 nginx
+```
+
+When you'd use a bind mount instead of a volume:
+
+- **Dev workflow** — mount your source tree into the container so edits on your laptop hit the running app instantly (the [.NET guide](/commands/languages) does this with `-v "$PWD":/src`).
+- **Config files** — `nginx.conf`, TLS certs, app config that you manage with the host's tools.
+- **Sharing data with non-Docker tools** — a folder you also access with normal OS tools.
+
+Tradeoffs vs volumes:
+
+|                                | Volume                                       | Bind mount                                |
+| ------------------------------ | -------------------------------------------- | ----------------------------------------- |
+| Path lives in                  | Docker-managed `/var/lib/docker/volumes/...` | Anywhere on the host                      |
+| Portable across hosts          | ✅ (with a cloud driver)                     | ❌ (the path may not exist elsewhere)     |
+| Safer                          | ✅ (Docker controls perms)                   | ⚠️ (host permissions matter)              |
+| Cross-platform path quirks     | None                                         | Yes — Windows paths and SELinux contexts can bite |
+
+## 14. `tmpfs` Mounts — RAM-Only, Ephemeral by Design
+
+```bash
+docker run -d --name api \
+    --mount type=tmpfs,destination=/run/secrets,tmpfs-size=64m \
+    myapi
+```
+
+- The mount lives in **host RAM**, not on disk.
+- It's **wiped the moment the container stops**.
+- Linux-only.
+- Perfect for **secrets being processed at runtime**, **scratch directories**, anything you want to ensure never touches a disk.
+
+## 15. Volumes in Dockerfiles — the `VOLUME` Instruction
+
+You can declare a volume **inside the Dockerfile** so any container started from the image gets it automatically:
+
+```dockerfile
+FROM postgres:16
+VOLUME ["/var/lib/postgresql/data"]
+```
+
+Notes:
+
+- The format is `VOLUME <container-mount-point>`. You **cannot** specify a host directory in a Dockerfile — that's a runtime decision.
+- If the user doesn't supply `-v` / `--mount` when running, Docker **auto-creates an anonymous volume** for that path on first run. Anonymous volumes are hard to track and easy to leak — explicit is better.
+- The `VOLUME` instruction is a **contract**: "data here is persistent, mount something."
+
+That's why best-practice images for databases (Postgres, MySQL, MongoDB) all declare a `VOLUME` for their data directory.
+
+## 16. Cleaning Up — `rm` and `prune`
+
+Volumes accumulate quietly. They're not affected by `docker container prune` or `docker image prune` — you have to clean them up explicitly.
+
+```bash
+# Remove a specific volume (must not be in use by any container)
+docker volume rm myvol
+
+# Bulk-remove EVERY volume not currently mounted
+docker volume prune
+
+# Nuke everything unused: containers + images + networks + volumes + build cache
+docker system prune -a --volumes
+```
+
+<Callout type="warning" emoji="⚠️">
+  `docker volume prune` and `docker system prune --volumes` are destructive. Anonymous volumes created by stopped containers, including ones you might still need, get wiped. Read what's about to go before you confirm.
+</Callout>
+
+You **cannot** delete a volume that's still mounted by a container — Docker will refuse:
+
+```text
+Error response from daemon: remove bizvol: volume is in use - [a1b2c3...]
+```
+
+Stop and remove the containers first, or pass `-f` to force.
+
+## 17. Best Practices
+
+A short opinionated list:
+
+1. **Default to named volumes** for any data you care about. Anonymous volumes (created by `VOLUME` in a Dockerfile with no `-v` at runtime) are hard to track and easy to leak.
+2. **Use `--mount`, not `-v`**, in any script or production setup. Explicit beats clever.
+3. **Mount config and secret material read-only** (`readonly` / `:ro`). Defense in depth — if the app is compromised, it can't tamper with its own config.
+4. **One volume per logical concern.** Don't share `/var/lib/postgres/data` and `/var/lib/postgres/logs` on the same volume.
+5. **For databases, always use a volume.** Never let a real database write into the container's writable layer. (Use the official image's documented `VOLUME` path.)
+6. **For dev**, bind-mount your source tree. **For prod**, use named volumes with a backend appropriate to your host.
+7. **Treat `tmpfs` as the right tool for secrets in flight** — never written to disk.
+8. **Back volumes up like any other state.** A simple pattern: spin up a temporary container that mounts the volume + a host bind mount, and `tar` the contents.
+9. **Inspect labels.** Add `--label "app=myapp"` when creating volumes so you can filter and clean up later: `docker volume ls --filter label=app=myapp`.
+
+### Backup pattern — copy a volume to a tarball
+
+```bash
+docker run --rm \
+    --mount source=bizvol,target=/data,readonly \
+    --mount type=bind,source=/srv/backups,target=/backup \
+    alpine \
+    tar czf /backup/bizvol-$(date +%F).tgz -C /data .
+```
+
+This is the canonical Docker volume backup: a throwaway container mounts the volume read-only and a host directory writable, then tars the contents into a dated archive.
+
+## 18. Cheat Sheet
+
+| Command                                                                       | What it does                                          |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `docker volume create name`                                                   | Create a named volume (default driver `local`)        |
+| `docker volume create -d driver name`                                         | Use a specific driver / plugin                        |
+| `docker volume ls`                                                            | List all volumes                                      |
+| `docker volume ls --filter label=app=myapp`                                   | Filter by label                                       |
+| `docker volume inspect name`                                                  | Full JSON (driver, mountpoint, scope)                 |
+| `docker volume rm name`                                                       | Delete a volume (must be unused)                      |
+| `docker volume prune`                                                         | Delete every unused volume                            |
+| `docker run --mount source=name,target=/path image`                           | Mount a named volume into a container                 |
+| `docker run --mount source=name,target=/path,readonly image`                  | Read-only mount                                       |
+| `docker run -v name:/path image`                                              | Same, with the classic `-v` syntax                    |
+| `docker run --mount type=bind,source=/host/p,target=/p image`                 | Bind mount a host path                                |
+| `docker run -v /host/p:/p[:ro] image`                                         | Bind mount, classic syntax                            |
+| `docker run --mount type=tmpfs,destination=/run,tmpfs-size=64m image`         | RAM-only mount                                        |
+| `VOLUME ["/path"]` in a Dockerfile                                            | Declare a persistent mount point                      |
+| `docker plugin install <plugin>`                                              | Install a 3rd-party volume driver                     |
+| `docker plugin ls`                                                            | List installed plugins                                |
+| `docker system prune -a --volumes`                                            | Nuke unused containers + images + networks + volumes  |
+
+## 19. Key Takeaways
+
+1. **The writable layer dies with the container.** Anything you want to keep must live on a **volume**, a **bind mount**, or you must accept that it's lost.
+2. **Three persistence primitives**: **volumes** (Docker-managed, recommended), **bind mounts** (host path), **`tmpfs`** (RAM, ephemeral by design).
+3. **Volumes are independent objects** — they're created, destroyed, and inspected on their own; they outlive any single container.
+4. **Default to `--mount`** over `-v` for explicit, self-documenting setups. Mount read-only whenever the container shouldn't write.
+5. **Multiple containers can share a volume** — that's how sidecars (log shippers, backup agents) work. One writer / many readers is the safest pattern.
+6. **`VOLUME` in a Dockerfile** is a contract — "persistent data goes here" — but cannot specify a host path. The user mounts what they want at runtime.
+7. **Databases always go on volumes.** Always. The official Postgres/MySQL/Mongo images already declare `VOLUME` for their data path; respect it.
+8. **`docker volume prune` is destructive** — it wipes anonymous volumes you might still want. Read before confirming.
+9. **Back up volumes** with a throwaway container that mounts the volume read-only and a host backup folder writable, then `tar` the contents. It's just files.

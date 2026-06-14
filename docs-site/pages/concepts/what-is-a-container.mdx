@@ -1,0 +1,27 @@
+---
+title: What is a Container?
+description: The 30-second definition of a container — and the question every newcomer asks next.
+---
+
+import { Callout } from 'nextra/components'
+
+# What is a Container?
+
+A **container** is a lightweight, standalone, executable package that bundles an application together with everything it needs to run:
+
+- code
+- runtime
+- system libraries
+- dependencies
+- configuration and environment variables
+
+<Callout type="info" emoji="🤔">
+  **But wait — doesn't a Virtual Machine do the same thing?**
+
+  At first glance, yes. A VM also packages an application with its dependencies and runs it in isolation. So in the next sections we'll make a comparison between the two — **not** to decide which one is "better" or "best", but for two reasons:
+
+  1. Most of us already work with — and understand — how a **VM** works. Using it as a familiar reference point makes it much easier to understand what a **container** actually is and why it behaves the way it does.
+  2. To see how the two are **complementary** rather than competing. In real-world setups, containers often run *inside* VMs, and each solves a different layer of the problem.
+</Callout>
+
+Head to [Why VMs Exist](/concepts/why-vms-exist) to start the story from the very beginning — before VMs existed.

@@ -1,0 +1,151 @@
+---
+title: Image vs Container
+description: The mental model that ties everything together — one read-only image, many live containers.
+---
+
+import { Callout } from 'nextra/components'
+
+# Putting It All Together: So What *Is* a Container, Really?
+
+If we zoom out, the final picture is surprisingly clean.
+
+<Callout type="info" emoji="📦">
+  A **container** is just: **OS specification (the user-mode bits we need) + a set of requirements + the application** — all stacked **on top of the host's kernel**.
+</Callout>
+
+You start at the kernel (already running on the host) and you keep stacking only the **user-mode pieces** you actually need, one layer at a time, until you reach **your application** on top.
+
+![A container as application, requirements, and needed user-mode OS bits stacked on top of the host kernel](/assets/container-stack-definition.svg)
+
+## A Container Is "A VM With the Useless Parts Removed"
+
+That's honestly the easiest mental model:
+
+> A container looks a lot like a VM — **minus** all the parts of the user mode that the app doesn't actually need, **minus** the extra kernel, **minus** the hypervisor.
+
+![A container is like a VM after removing unused user-mode parts, the guest kernel, and the hypervisor](/assets/container-vm-trimmed.svg)
+
+Same idea of *"my app's environment, isolated from everything else"* — just trimmed down to the smallest thing that can still run the app.
+
+## Why This Works: One Kernel, Many Faces
+
+There's a really important fact hiding here that makes the whole model possible:
+
+**The kernel is essentially one.**
+
+- For **Linux** — there is fundamentally **one Linux kernel**. The same kernel runs everywhere in the world.
+- For **Windows** — there is **one Windows kernel**.
+
+What we *call* "different operating systems" on Linux — **Ubuntu, Debian, Fedora, CentOS, Kali, Alpine, Red Hat, SUSE, Arch…** — those distros **share the same kernel**. What makes them feel different is **the user mode**:
+
+| What differs between Linux distros                 | What is the same                |
+| -------------------------------------------------- | ------------------------------- |
+| Package manager (`apt`, `dnf`, `pacman`, `apk`, …) | The **Linux kernel**            |
+| Default shell, system utilities, init system       | System call interface           |
+| File layout conventions, default services          | Process / memory / FS model     |
+| Pre-installed tools and libraries                  | Hardware drivers and scheduling |
+
+So when a container "looks like Ubuntu" or "looks like Alpine", it's not running a different kernel — it's just **bringing a different user-mode environment** that runs on top of the **host's** kernel.
+
+That's why a Linux container can boot in milliseconds: there's no kernel to load — there's already one running on the host.
+
+## Layers = the Container's "Differential Disks"
+
+The base-disk / differential-disk pattern we saw in VMs (`.vhd` + `.avhd`) shows up in containers too — but here it's called **layers**.
+
+When you build a container image:
+
+- You **start empty**, relying on the host's kernel.
+- On top of that, you **add a layer** that gives you an **OS specification** — the minimal user-mode flavor you want (Ubuntu, Alpine, Debian-slim, etc.).
+- Then you **keep adding more layers**, one per change you need.
+
+Each layer is itself just **a set of filesystem changes**:
+
+- **Add** a file
+- **Modify** an existing file
+- **Delete** a file
+
+That's it. A layer is a small, immutable, read-only **diff against the layer below it** — conceptually identical to an `.avhd` against its base `.vhd`.
+
+![Container layers as differential disks: each layer is a read-only filesystem diff with added, modified, or deleted files](/assets/container-layers-differential-disks.svg)
+
+## The Final Container = the Sum of All Its Layers
+
+When you actually run the container, the runtime **stacks all of those layers together** and presents them as a single, unified filesystem to the app:
+
+```text
+┌────────────────────────────────┐
+│ Thin writable layer (runtime)  │ ← container's own ".avhd"
+├────────────────────────────────┤
+│ Layer N — your app code        │
+├────────────────────────────────┤
+│ Layer N-1 — app dependencies   │
+├────────────────────────────────┤
+│ Layer N-2 — runtime / libs     │
+├────────────────────────────────┤
+│ Layer 1 — base OS specification│  (Ubuntu / Alpine / Debian-slim)
+├────────────────────────────────┤
+│ Host kernel (shared)           │
+└────────────────────────────────┘
+```
+
+From the app's point of view, it sees one normal filesystem and one normal environment. Under the hood, that view is built by **merging the layers on the fly** (each layer overriding or extending the ones below it).
+
+![Final container layer stack: read-only image layers plus a thin writable runtime layer merged into one filesystem](/assets/final-container-layer-stack.svg)
+
+## Image vs Container = VM Template vs VM
+
+There's one more pair of terms that maps almost perfectly back to the VM world:
+
+| VM World                                                    | Container World                                                 |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
+| **VM Template** (a read-only "golden" disk)                 | **Image** (the read-only stack of layers)                       |
+| **VM** (a live, running instance created from the template) | **Container** (a live, running instance created from the image) |
+
+So:
+
+<Callout type="info" emoji="🧬">
+  An **image is to a container** what a **VM template is to a VM**.
+
+  The **image is essentially a read-only container** — its whole job is to sit there, be copied, and be used to spin up actual running containers.
+</Callout>
+
+When you "run" an image, the runtime doesn't modify the image itself. It just adds that **thin writable layer on top** of the read-only image and — boom — you have a container. Stop it, remove it, and the image underneath is exactly as it was, ready to spawn the next one.
+
+![Image vs container: a read-only image creates many live containers, like a VM template creates many VMs](/assets/image-vs-container-template.svg)
+
+That's why you can:
+
+- Build **one** image and start **hundreds** of containers from it (just like one template → many VMs).
+- Throw away misbehaving containers freely — the image is untouched.
+- Ship a single image artifact between dev, test, and prod, knowing every container started from it will be **bit-for-bit identical**.
+
+## A Nice Side Effect: We Decoupled the App From the OS
+
+There's one more big payoff hiding in this model that's worth calling out explicitly.
+
+Remember: the **only** thing the host *actually* has to provide is the **kernel**.
+
+- Whether the host is **Fedora, Red Hat, Kali, Debian, Ubuntu, Arch, Alpine…** — at the bottom it's still just a **Linux kernel**.
+- Whether the host is **Windows 10 or Windows 11 or Windows Server** — at the bottom it's still just a **Windows kernel**.
+
+That's a *huge* deal. It means the app inside the container is **no longer coupled** to a specific OS distribution on the host. The host can be one Linux flavor, the container can demand a completely different one, and it just works — because the part that has to match (the kernel family) is the only thing being shared.
+
+## "Minimum Requirements" Move Into the Container
+
+In the VM / physical-server world, before you could run an app you had to make sure the **host** met its **minimum requirements**: the right OS version, the right packages installed, the right runtime, the right libraries, the right config. Setting that up on every server was a constant source of pain.
+
+With containers, that whole problem *moves*:
+
+<Callout type="info" emoji="📦">
+  The minimum requirements are no longer the host's problem — they live **inside the container**, exactly as the app needs them.
+</Callout>
+
+If your app needs Fedora user-mode? Add a Fedora base layer to the container.
+Needs Node 20? Add a Node 20 layer.
+Needs a very specific build of OpenSSL? Add it as a layer.
+Needs three obscure native libraries? Add them as a layer.
+
+You bring **everything** the app needs *with you*, **inside the image**. The host only needs to provide a compatible **kernel** — nothing else. That's why containers are so portable: a Linux container with Fedora user-mode runs the same on Ubuntu, RHEL, Debian, or your laptop, because none of those hosts have to "meet the app's requirements" anymore.
+
+Next: how the kernel actually pulls off this isolation trick under the hood → [Kernel Mechanics](/concepts/kernel-mechanics).

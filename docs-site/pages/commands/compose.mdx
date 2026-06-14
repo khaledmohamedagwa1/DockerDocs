@@ -1,0 +1,779 @@
+---
+title: Docker Compose
+description: Deploy multi-container applications from a single YAML file.
+---
+
+import { Callout } from 'nextra/components'
+
+# Docker Compose — A Teaching Guide
+
+A walk-through of how to deploy multi-container applications with Docker Compose — from a single YAML file to a fully-wired stack of services, networks, and volumes.
+
+## 1. Why Docker Compose Exists
+
+By now you can build images, run containers, wire them with [networks](/commands/networking), and persist data with [volumes](/commands/volumes). But a real-world app is almost never **one** container — it's a small constellation:
+
+<Callout type="info" emoji="🛒">
+  A simple e-commerce app might be **seven services**: web front-end, ordering, catalog, back-end database, logging, authentication, authorization.
+</Callout>
+
+Typing seven `docker run -d --name … --network … --volume … --env …` commands by hand is brittle, undocumented, and impossible to share. **Docker Compose** lets you describe an **entire multi-container app in a single declarative YAML file** and deploy it with **one command**.
+
+```mermaid
+flowchart LR
+    YML["docker-compose.yml<br/>(declarative)"]
+    CMD["docker compose up"]
+    subgraph APP["Compose app"]
+        S1[web-fe]
+        S2[redis]
+        S3[db]
+        N[(counter-net)]
+        V[(counter-vol)]
+        S1 --- N --- S2
+        S3 --- N
+        S1 --- V
+    end
+    YML --> CMD --> APP
+```
+
+A Compose file gives you four things at once:
+
+- **Documentation** — anyone can read the YAML and understand the architecture.
+- **Reproducibility** — the same `up` produces the same stack on every machine.
+- **Version control** — the YAML lives in Git next to your code.
+- **Cleanup** — `docker compose down` reverses the whole thing in one shot.
+
+## 2. A Quick History — Fig → Compose → the Compose Specification
+
+- **Fig** (2014) — a Python tool from **Orchard** that let you define multi-container apps in a single YAML file.
+- **Docker, Inc. acquired Orchard** and re-branded Fig as **Docker Compose**.
+- **April 2020** — Docker, AWS, Microsoft and Bitnami announced the **[Compose Specification](https://github.com/compose-spec/compose-spec)** — an open standard for declaring multi-container cloud-native apps.
+- The spec is what Compose reads today.
+
+<Callout type="info">
+  The on-disk filename can be `docker-compose.yml`, `compose.yml`, or `compose.yaml` — all are recognized.
+</Callout>
+
+## 3. `docker compose` vs `docker-compose` — V2 and V1
+
+Two flavors exist in the wild — same YAML, two CLIs:
+
+|              | **V1**                                  | **V2**                                          |
+| ------------ | --------------------------------------- | ----------------------------------------------- |
+| Binary       | `docker-compose` (Python)               | Built into the Docker CLI as a **plugin**       |
+| Invocation   | `docker-compose up` (hyphen)            | `docker compose up` (space)                     |
+| Status       | **Deprecated** (still installable)      | The current and only supported version          |
+| Bundled with | Older Docker Desktop / standalone install | Modern Docker Desktop & Docker CE             |
+
+<Callout type="info" emoji="💡">
+  Use `docker compose` (V2) for everything new. The rest of this guide uses the V2 form, but every command works with either CLI — replace the space with a hyphen if you're stuck on V1.
+</Callout>
+
+## 4. Installing Compose
+
+### Mac and Windows
+
+You already have it. Compose V2 ships **inside Docker Desktop**. Verify:
+
+```bash
+docker compose version
+```
+
+### Linux
+
+Compose V2 is a **CLI plugin** for the Docker engine. The easiest path is the `docker-compose-plugin` package from Docker's apt/yum repository:
+
+```bash
+sudo apt-get install docker-compose-plugin
+```
+
+For the **legacy standalone V1 binary** (only if you really need it):
+
+```bash
+sudo curl -L \
+  https://github.com/docker/compose/releases/download/v2.2.3/docker-compose-linux-x86_64 \
+  -o /usr/local/bin/docker-compose
+
+sudo chmod +x /usr/local/bin/docker-compose
+docker-compose --version
+```
+
+📚 Release downloads live at the **[docker/compose GitHub releases](https://github.com/docker/compose/releases)** page.
+
+## 5. Anatomy of a Compose File
+
+Compose uses **YAML** files to define multi-service apps. (YAML is a superset of JSON, so JSON also parses — but everyone writes YAML.) The default filename is **`docker-compose.yml`** or **`compose.yml`**.
+
+A minimal-but-complete example with a Python web app and a Redis cache:
+
+```yaml
+version: "3.8"
+services:
+  web-fe:
+    build: .
+    command: python app.py
+    ports:
+      - target: 5000
+        published: 5000
+    networks:
+      - counter-net
+    volumes:
+      - type: volume
+        source: counter-vol
+        target: /code
+  redis:
+    image: "redis:alpine"
+    networks:
+      counter-net:
+
+networks:
+  counter-net:
+
+volumes:
+  counter-vol:
+```
+
+That single file expresses:
+
+- **Two services** (`web-fe`, `redis`)
+- **One network** (`counter-net`)
+- **One named volume** (`counter-vol`)
+- Build instructions, port publishing, and inter-service connectivity
+
+…and you deploy the whole thing with `docker compose up`.
+
+## 6. The Four Top-level Keys
+
+Every Compose file is built from a small set of top-level keys:
+
+| Key            | What goes here                                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **`version`**  | The Compose spec version (e.g. `"3.8"`). In modern Compose this is **optional and ignored** — kept for backwards readability. |
+| **`services`** | The containers. Each child key is the **service name**, used as a DNS hostname inside the app's network.                    |
+| **`networks`** | Custom networks the services connect to. Compose creates them on `up` and removes them on `down`.                           |
+| **`volumes`**  | Named volumes that persist across container restarts and (by default) across `down`.                                        |
+
+Two more keys you'll meet later:
+
+- **`configs`** — non-secret config files mounted into services.
+- **`secrets`** — sensitive material mounted as files in the container.
+
+```mermaid
+flowchart TB
+    ROOT[docker-compose.yml]
+    ROOT --> SVCS[services:]
+    ROOT --> NETS[networks:]
+    ROOT --> VOLS[volumes:]
+    SVCS --> S1[web-fe]
+    SVCS --> S2[redis]
+    NETS --> N1[counter-net]
+    VOLS --> V1[counter-vol]
+```
+
+## 7. Anatomy of a Service
+
+Inside `services:`, each entry is a container's spec. The most-used keys:
+
+| Key                          | Equivalent `docker run` flag             | What it does                                          |
+| ---------------------------- | ---------------------------------------- | ----------------------------------------------------- |
+| `image:`                     | the image positional arg                 | Pull this image                                       |
+| `build:`                     | (`docker build` + `run`)                 | Build the image from a Dockerfile                     |
+| `command:`                   | the command appended after the image     | Override the image's default `CMD`                    |
+| `entrypoint:`                | `--entrypoint`                           | Override the image's `ENTRYPOINT`                     |
+| `environment:` / `env_file:` | `-e KEY=VAL` / `--env-file`              | Env vars                                              |
+| `ports:`                     | `-p H:C`                                 | Publish ports                                         |
+| `expose:`                    | `EXPOSE` in Dockerfile                   | Document internal-only ports                          |
+| `volumes:`                   | `--mount` / `-v`                         | Volume and bind mounts                                |
+| `networks:`                  | `--network`                              | Which networks to attach                              |
+| `depends_on:`                | (none)                                   | Start order                                           |
+| `restart:`                   | `--restart`                              | Restart policy ([see Restart Policies](/commands/restart-policies)) |
+| `healthcheck:`               | `HEALTHCHECK` in Dockerfile              | Override or add a health probe                        |
+| `user:`                      | `--user`                                 | Drop privileges                                       |
+| `profiles:`                  | (none)                                   | Tag the service for selective startup                 |
+
+A tighter, modern version of the example service:
+
+```yaml
+services:
+  web-fe:
+    build: .
+    image: counter-app:dev
+    command: python app.py
+    ports:
+      - "5000:5000"
+    environment:
+      LOG_LEVEL: debug
+    volumes:
+      - counter-vol:/code
+    networks:
+      - counter-net
+    depends_on:
+      - redis
+    restart: unless-stopped
+```
+
+## 8. Worked Walk-through — the `counter-app`
+
+The classic example is Nigel Poulton's tiny `counter-app` — a Python Flask web page that counts hits using Redis.
+
+### Get the code
+
+```bash
+git clone https://github.com/nigelpoulton/counter-app.git
+cd counter-app
+ls
+# Dockerfile  app.py  requirements.txt  docker-compose.yml
+```
+
+Inspect the pieces:
+
+```bash
+cat Dockerfile
+cat docker-compose.yml
+cat app.py
+```
+
+You'll see roughly the same `docker-compose.yml` shown earlier.
+
+### Deploy it
+
+```bash
+docker compose up -d       # detached — frees the shell, services keep running
+```
+
+What you'll see in the output:
+
+- Compose **builds the `web-fe` image** (from the Dockerfile in the current directory).
+- Compose **pulls `redis:alpine`** from Docker Hub.
+- Compose **creates the network `counter-net`** and the volume `counter-vol`.
+- Compose **starts two containers** wired to that network.
+
+Open [http://localhost:5000](http://localhost:5000) in a browser — the counter increments on every refresh. Behind the scenes, the Python service is talking to Redis using the hostname **`redis`**, which resolves because both services share `counter-net`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant W as web-fe:5000
+    participant R as redis:6379
+    B->>W: GET /
+    W->>R: INCR hits
+    R-->>W: 42
+    W-->>B: "Hits: 42"
+```
+
+<Callout type="info" emoji="💡">
+  The multi-container app defined by a Compose file is called a **Compose app** — a single, named unit.
+</Callout>
+
+## 9. `docker compose up` — and What It Actually Does
+
+```bash
+docker compose up           # foreground, streams logs from all services
+docker compose up -d        # detached, returns control to your shell
+docker compose -f prod.yml up -d   # use a non-default file
+```
+
+`up` is a **superset of several primitives** — same idea as `docker run = pull + create + start`:
+
+```mermaid
+flowchart LR
+    A["Parse compose YAML"] --> B["For each service:<br/>build (if build:) or pull (if image:)"]
+    B --> C["Create the named<br/>networks"]
+    C --> D["Create the named<br/>volumes"]
+    D --> E["Create containers<br/>(in dependency order)"]
+    E --> F["Start the containers"]
+    F --> G["(optional)<br/>stream logs"]
+```
+
+For each iteration of `up`, Compose **diffs the desired state against what's actually running** and only recreates the containers whose definition changed. Edit the YAML and re-run `up -d` — Compose touches **only what changed**.
+
+By default Compose looks for `compose.yml` / `docker-compose.yml` in the current directory. Override with `-f`:
+
+```bash
+docker compose -f prod-equus-bass.yml up -d
+docker compose -f base.yml -f override.yml up -d     # merge multiple
+```
+
+## 10. `docker compose down` — and What It Does *Not* Delete
+
+```bash
+docker compose down
+```
+
+`down` is the symmetric reverse of `up`:
+
+| Resource                                  | Removed by `down`? |
+| ----------------------------------------- | ------------------ |
+| Containers                                | ✅                 |
+| Networks (defined by this Compose app)    | ✅                 |
+| **Named volumes**                         | ❌ — kept on purpose so your data survives a restart |
+| Images                                    | ❌                 |
+
+So after `down`, the `counter-net` network is gone, but the `counter-vol` volume **still has your Redis dump file** waiting for the next `up`.
+
+If you really do want to wipe everything:
+
+```bash
+docker compose down -v          # ...and remove the named volumes too
+docker compose down --rmi all   # ...and remove the images we built/pulled
+docker compose down -v --rmi all --remove-orphans
+```
+
+<Callout type="warning" emoji="⚠️">
+  `down -v` deletes data. Treat it like `DROP DATABASE` — only run it knowingly.
+</Callout>
+
+## 11. Lifecycle Commands — Start, Stop, Restart, Rm
+
+```bash
+docker compose up [-d]        # create + start everything
+docker compose start          # start existing stopped containers
+docker compose stop           # stop containers, keep them around
+docker compose restart        # stop + start
+docker compose pause          # SIGSTOP all processes (freeze)
+docker compose unpause        # resume
+docker compose rm             # delete stopped containers
+docker compose down           # stop + remove containers + remove networks
+docker compose kill           # immediate SIGKILL
+```
+
+The state diagram, scaled up from one container to a whole app:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Running: docker compose up
+    Running --> Stopped: docker compose stop
+    Stopped --> Running: docker compose start
+    Running --> Paused: docker compose pause
+    Paused --> Running: docker compose unpause
+    Stopped --> Removed: docker compose rm
+    Running --> Removed: docker compose down
+    Removed --> [*]
+```
+
+## 12. Inspecting a Running Compose App
+
+```bash
+docker compose ps                # list each container in the app
+docker compose ps -a             # include stopped ones
+docker compose top               # processes inside each service
+docker compose logs              # logs from all services
+docker compose logs -f web-fe    # follow logs from one service
+docker compose images            # images used by the app
+docker compose config            # render the fully-resolved YAML (debug overrides + env)
+docker compose events            # stream container events
+docker compose port web-fe 5000  # show what host port is mapped
+```
+
+Drop into a shell in a service:
+
+```bash
+docker compose exec web-fe sh    # exec into the running container
+docker compose run --rm web-fe python -m pytest   # one-off command in a *new* container
+```
+
+<Callout type="info" emoji="🧠">
+  **`exec` reuses the running container; `run` spins up a fresh one.** Use `run` for one-shot tasks like migrations, tests, REPLs.
+</Callout>
+
+## 13. Networks in Compose
+
+If you don't specify any networks, Compose creates a **default network** named `<project>_default` and attaches every service to it. That alone is enough for service-to-service DNS to work.
+
+```yaml
+# minimal — every service is on <project>_default
+services:
+  web:
+    image: nginx
+  api:
+    image: myapi:1.0
+```
+
+For non-trivial apps, define your own networks under the top-level `networks:` key and attach services explicitly:
+
+```yaml
+services:
+  web:
+    image: nginx
+    networks: [frontend]
+  api:
+    image: myapi:1.0
+    networks: [frontend, backend]
+  db:
+    image: postgres:16
+    networks: [backend]
+
+networks:
+  frontend:
+  backend:
+```
+
+```mermaid
+flowchart TB
+    subgraph FE["frontend"]
+        WEB[web] --- API[api]
+    end
+    subgraph BE["backend"]
+        API2[api] --- DB[db]
+    end
+    API -.-> API2
+```
+
+This is the same **tier-isolation pattern** from the [Networking guide](/commands/networking), declared in YAML:
+
+- `web` can reach `api`, **not** `db`.
+- `api` reaches `db`.
+- `db` is invisible to the public-facing tier.
+
+Service-to-service DNS uses the **service name** as the hostname (`http://api:8080`, `postgres://db:5432`) — works automatically inside each network.
+
+## 14. Volumes in Compose
+
+Named volumes go under the top-level `volumes:` key and are referenced by services:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: example
+
+  web:
+    image: nginx
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro    # bind mount (host path)
+      - cache:/var/cache/nginx                    # named volume
+
+volumes:
+  db-data:
+  cache:
+```
+
+What Compose does:
+
+- **`db-data`** and **`cache`** become real Docker volumes named `<project>_db-data` and `<project>_cache`.
+- They are **created on `up`**, **kept on `down`**, deleted only on `down -v`.
+- The **bind mount** `./nginx.conf` maps a file from the Compose project directory directly into the container — perfect for config files committed to Git.
+
+This is the same volume/bind/tmpfs trichotomy from the [Volumes guide](/commands/volumes), just declared instead of typed at the CLI.
+
+## 15. `build:` vs `image:` — Pull or Build
+
+Each service answers one question: where does the image come from?
+
+```yaml
+services:
+  # Option A — pull a published image
+  redis:
+    image: redis:alpine
+
+  # Option B — build from a local Dockerfile
+  web:
+    build: .                # context = current dir; Dockerfile = ./Dockerfile
+
+  # Option C — build AND tag (so it can be pushed later)
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile.prod
+      args:
+        NODE_VERSION: "20"
+    image: myrepo/api:dev   # the resulting image gets this name
+```
+
+The `build:` block accepts the full set of Docker build options — `context`, `dockerfile`, `args`, `target` (for multi-stage builds), `cache_from`, `secrets`, etc.
+
+<Callout type="info" emoji="💡">
+  Combine `build:` **and** `image:` when you want Compose to build *and* tag the resulting image — handy for `docker compose push` after `build`.
+</Callout>
+
+## 16. `depends_on` and Startup Order
+
+```yaml
+services:
+  web:
+    image: myweb
+    depends_on:
+      - db
+  db:
+    image: postgres:16
+```
+
+`depends_on` tells Compose:
+
+- **Start `db` before `web`** on `up`.
+- **Stop `web` before `db`** on `down`.
+
+What it does **NOT** do (by default): wait for `db` to be **ready** before starting `web`. The container being "started" is not the same as Postgres being "ready to accept connections." For real readiness, use `depends_on` with a **condition** plus a `healthcheck`:
+
+```yaml
+services:
+  web:
+    image: myweb
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+```
+
+Now `web` waits until Postgres reports healthy before starting. Apps should still implement **retry-on-startup** logic — readiness can come and go.
+
+## 17. Environment Variables and `.env` Files
+
+Three places env vars come from, in increasing order of precedence:
+
+1. **`.env` file** in the project root — substituted into the YAML at parse time.
+2. **`env_file:` block** in a service — loaded into the container at runtime.
+3. **`environment:` block** in a service — inline, wins over `env_file`.
+
+```yaml
+services:
+  api:
+    image: myapi:${API_VERSION:-1.0}      # ← variable substitution from .env
+    env_file:
+      - common.env
+    environment:
+      LOG_LEVEL: debug                    # overrides anything from env_file
+      DB_PASSWORD: ${DB_PASSWORD}         # comes from .env or the shell
+```
+
+A `.env` file:
+
+```text
+API_VERSION=1.4
+DB_PASSWORD=hunter2
+```
+
+<Callout type="warning" emoji="🔐">
+  `.env` is for non-secret configuration. Secrets should use `secrets:` or a vault. Add `.env` to `.gitignore` — and never commit one with real passwords.
+</Callout>
+
+## 18. Scaling a Service
+
+```bash
+docker compose up -d --scale web=3
+```
+
+Compose starts **three replicas** of the `web` service, named `<project>-web-1`, `-2`, `-3`. They all share the same network and load-balance via Docker's embedded DNS round-robin.
+
+```mermaid
+flowchart TB
+    LB[Docker DNS<br/>round-robin]
+    LB --> W1[web-1]
+    LB --> W2[web-2]
+    LB --> W3[web-3]
+```
+
+A couple of things to know:
+
+- A service with `ports: ["80:80"]` (a **fixed host port**) **cannot scale > 1** — only one container can bind host port 80. Use `ports: ["80"]` (random host port) or a real load balancer in front.
+
+## 19. Profiles — Dev vs Test vs Prod
+
+`profiles:` lets you tag services so they only start when you ask for them. Great for "debug-only" sidecars, integration test fixtures, monitoring agents you don't want in dev.
+
+```yaml
+services:
+  web:
+    image: myweb:1.0
+
+  redis:
+    image: redis:alpine
+
+  # only when --profile debug is active
+  debugger:
+    image: my-debug-tools:latest
+    profiles: [debug]
+
+  # only when --profile test is active
+  seed:
+    image: myseed:1.0
+    profiles: [test]
+```
+
+Bring up the base stack:
+
+```bash
+docker compose up -d                          # web + redis only
+```
+
+Bring up debug tooling on top:
+
+```bash
+docker compose --profile debug up -d          # web + redis + debugger
+```
+
+Bring up everything for an integration test:
+
+```bash
+docker compose --profile debug --profile test up
+```
+
+## 20. Override Files — `docker-compose.override.yml`
+
+Compose **automatically merges** `docker-compose.override.yml` into `docker-compose.yml` (if present). This is the canonical pattern for layering environment-specific tweaks on top of a base file.
+
+Project layout:
+
+```text
+docker-compose.yml             # baseline — production-ish
+docker-compose.override.yml    # dev tweaks — applied automatically
+docker-compose.prod.yml        # prod tweaks — applied explicitly with -f
+```
+
+`docker-compose.yml`:
+
+```yaml
+services:
+  api:
+    image: myapi:1.0
+    restart: unless-stopped
+```
+
+`docker-compose.override.yml`:
+
+```yaml
+services:
+  api:
+    build: ./api                  # build from source instead of pulling
+    volumes:
+      - ./api:/app                # bind mount the source for hot reload
+    environment:
+      LOG_LEVEL: debug
+    ports:
+      - "5000:5000"
+```
+
+Now:
+
+```bash
+docker compose up -d                                       # dev (merges override)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d   # prod
+```
+
+<Callout type="info" emoji="🧠">
+  To see the **final, merged config** Compose will actually use:
+
+  ```bash
+  docker compose config
+  ```
+</Callout>
+
+## 21. Project Name and Isolation
+
+Every Compose deployment has a **project name** — by default, the directory name. It prefixes the names of every container, network, and volume:
+
+```text
+counter-app_web-fe_1
+counter-app_counter-net
+counter-app_counter-vol
+```
+
+That prefix is how Compose **isolates one app from another**. Two folders with their own `docker-compose.yml` can run **side-by-side without colliding** — different project names, different prefixed objects.
+
+Override the project name:
+
+```bash
+docker compose -p myapp up -d
+COMPOSE_PROJECT_NAME=myapp docker compose up -d
+```
+
+Two different projects in different directories can even reference networks of the same name without clashing — they each get their own prefixed copy.
+
+## 22. Best Practices
+
+A short opinionated list:
+
+1. **One `docker-compose.yml` per app**, committed to the same Git repo as the source.
+2. **Pin image tags** (`postgres:16`, not `postgres`). For prod, pin digests.
+3. **Use named volumes for stateful data** (databases, uploads). Use bind mounts for **config files** and **dev source trees**.
+4. **Always define an explicit `networks:`** rather than relying on the default — it makes the topology obvious and lets you tier-isolate.
+5. **Use `depends_on` with `condition: service_healthy`** plus a real `healthcheck` — order alone is rarely what you need.
+6. **Keep secrets out of YAML and `.env` files.** Use `secrets:` (mounted as files) or an external manager.
+7. **Use override files** to keep dev tweaks (hot-reload bind mounts, debug env vars) out of the baseline file.
+8. **Profiles** are the cleanest way to keep optional tools (debuggers, seeders, ad-hoc admin containers) in the same YAML without bringing them up by default.
+9. **`restart: unless-stopped`** is the production default — same as in [Restart Policies](/commands/restart-policies).
+10. **Add a `HEALTHCHECK`** to every long-running service. Compose reads it for `condition: service_healthy`.
+11. **Run `docker compose config`** before `up` whenever you're not sure what the merged YAML will look like.
+
+A solid production-style service:
+
+```yaml
+services:
+  api:
+    image: myrepo/api:1.4.2@sha256:abc123...
+    restart: unless-stopped
+    networks: [backend]
+    environment:
+      LOG_LEVEL: info
+      DB_URL: postgres://db:5432/app
+    secrets:
+      - db_password
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+```
+
+## 23. Cheat Sheet
+
+| Command                                       | What it does                                                |
+| --------------------------------------------- | ----------------------------------------------------------- |
+| `docker compose up`                           | Create + start everything (foreground, streams logs)        |
+| `docker compose up -d`                        | Same, detached                                              |
+| `docker compose up --build`                   | Force a rebuild of images before starting                   |
+| `docker compose up --scale web=3 -d`          | Run 3 replicas of the `web` service                         |
+| `docker compose -f base.yml -f prod.yml up -d`| Merge multiple files                                        |
+| `docker compose --profile debug up -d`        | Include services tagged with the `debug` profile            |
+| `docker compose down`                         | Stop and remove containers + networks (keep volumes)        |
+| `docker compose down -v`                      | …also remove named volumes (data loss!)                     |
+| `docker compose down --rmi all`               | …also remove images                                         |
+| `docker compose start / stop / restart`       | Lifecycle on existing containers                            |
+| `docker compose pause / unpause`              | Freeze / resume all processes                               |
+| `docker compose rm`                           | Delete stopped containers                                   |
+| `docker compose kill`                         | Immediate SIGKILL                                           |
+| `docker compose ps [-a]`                      | List containers in the app                                  |
+| `docker compose top`                          | Show processes per service                                  |
+| `docker compose logs [-f] [service]`          | Stream logs                                                 |
+| `docker compose images`                       | List images used by the app                                 |
+| `docker compose events`                       | Stream container events                                     |
+| `docker compose port svc 5000`                | Show host port mapped to container port                     |
+| `docker compose exec svc sh`                  | Shell into a running service                                |
+| `docker compose run --rm svc cmd`             | One-off command in a fresh container                        |
+| `docker compose config`                       | Print the fully-resolved merged YAML                        |
+| `docker compose build [svc]`                  | Build (or rebuild) images                                   |
+| `docker compose pull`                         | Pull all images                                              |
+| `docker compose push`                         | Push built images to their registries                       |
+| `docker compose cp svc:/path ./local`         | Copy files in/out of a service                              |
+
+## 24. Key Takeaways
+
+1. **A Compose file is a declarative, version-controlled description of a multi-container app** — services, networks, volumes, secrets, and how they connect.
+2. **`docker compose up = build/pull + create networks + create volumes + create + start containers`** in dependency order. `down` reverses everything except named volumes (kept) and images (kept).
+3. **Use `docker compose` (V2 — space), not `docker-compose` (V1 — hyphen).** The YAML is identical; V1 is deprecated.
+4. **Four top-level keys cover 95% of cases**: `services`, `networks`, `volumes`, (optionally `version`). Add `secrets` and `configs` for the rest.
+5. **Service-to-service DNS works automatically** when services share a network — use the service name as the hostname.
+6. **`depends_on` is start order, not readiness** — pair it with `condition: service_healthy` and a real `healthcheck`.
+7. **Override files** (`docker-compose.override.yml`) and **profiles** are the clean way to express dev-vs-test-vs-prod differences without forking the YAML.
+8. **Named volumes survive `down`.** Use `down -v` only when you really mean it.
+9. **Pin image tags / digests; keep secrets out of YAML.** Same hygiene as the [Dockerfile guide](/commands/dockerfile) — Compose just makes it declarative.
+10. **Compose is the natural next step after running individual containers** — declarative, reproducible, and Git-friendly.

@@ -1,0 +1,82 @@
+---
+title: docker version & docker info
+description: Sanity-check your Docker install and inspect Engine state.
+---
+
+import { Callout } from 'nextra/components'
+
+# `docker version` and `docker info`
+
+The two commands you'll reach for first — to confirm Docker is installed correctly, and to see how the Engine is configured.
+
+## `docker version`
+
+```bash
+docker version
+```
+
+**Purpose:** Quickly check **which version of Docker is installed** and confirm that **both the Client (CLI) and the Server (Engine / daemon) are working and talking to each other**.
+
+Used mainly as a **sanity check after installation** — if this command returns both blocks cleanly, Docker is wired up correctly.
+
+A typical output:
+
+```text
+Client:
+ Version:           20.10.7
+ API version:       1.41
+ OS/Arch:           linux/amd64
+Server:
+ Engine:
+  Version:          20.10.7
+  API version:      1.41 (minimum version 1.12)
+ containerd:
+  Version:          1.5.5
+ runc:
+  Version:          1.0.1
+ docker-init:
+  Version:          0.19.0
+```
+
+<Callout type="info" emoji="🧠">
+  Notice `docker-init` in the Server block — that's **`tini`**, a tiny init program Docker bundles so you can use `--init` to handle signals and zombie processes correctly. We'll meet it again in [PID 1](/commands/pid-one).
+</Callout>
+
+If the **Server** section is missing or errors out, the daemon isn't running. On Linux:
+
+```bash
+service docker status
+systemctl is-active docker
+```
+
+---
+
+## `docker info`
+
+```bash
+docker info
+```
+
+**Purpose:** Show the **current configuration and state of the Docker Engine and the host** — how many containers/images are on this machine, which storage driver and runtime are in use, what kernel and resources the host provides, and any warnings about the setup.
+
+Used to **verify the Engine is configured the way you expect** and to **spot misconfigurations or warnings** before they cause problems.
+
+---
+
+## Bonus — Run Docker Without `sudo` on Linux
+
+By default the Docker socket is owned by `root`. Add yourself to the `docker` group so you don't need `sudo` every time:
+
+```bash
+sudo getent group                     # list local groups
+groups                                # which groups am I currently in?
+sudo usermod -a -G docker <username>  # add user to the docker group
+# log out + back in for it to take effect
+groups
+```
+
+<Callout type="warning" emoji="⚠️">
+  Members of the `docker` group effectively have root on the host. Treat membership accordingly.
+</Callout>
+
+Next: run your first container → [Interactive Containers with Alpine](/commands/interactive-alpine).

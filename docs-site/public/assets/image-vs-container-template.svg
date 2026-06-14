@@ -1,0 +1,51 @@
+<svg width="1000" height="640" viewBox="0 0 1000 640" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Image versus container as template versus virtual machine</title>
+  <desc id="desc">A read-only VM template creates many live VMs, and a read-only container image creates many live containers by adding a thin writable layer on top.</desc>
+  <rect width="1000" height="640" rx="24" fill="#F8FAFC"/>
+  <rect x="44" y="40" width="912" height="556" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+
+  <text x="500" y="86" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#0F172A">Image vs Container = Template vs VM</text>
+  <text x="500" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#475569">A read-only source creates many live instances</text>
+
+  <rect x="88" y="166" width="380" height="352" rx="18" fill="#FEE2E2" stroke="#DC2626" stroke-width="3"/>
+  <text x="278" y="202" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#7F1D1D">VM World</text>
+  <rect x="156" y="242" width="244" height="62" rx="13" fill="#334155"/>
+  <text x="278" y="267" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF">VM Template</text>
+  <text x="278" y="291" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#CBD5E1">read-only golden disk</text>
+  <path d="M278 318V364" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <path d="M205 364H351" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <path d="M205 364V390" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <path d="M278 364V390" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <path d="M351 364V390" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <rect x="154" y="390" width="92" height="64" rx="10" fill="#EF4444"/>
+  <text x="200" y="427" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">VM 1</text>
+  <rect x="232" y="390" width="92" height="64" rx="10" fill="#EF4444"/>
+  <text x="278" y="427" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">VM 2</text>
+  <rect x="310" y="390" width="92" height="64" rx="10" fill="#EF4444"/>
+  <text x="356" y="427" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">VM 3</text>
+  <text x="278" y="486" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#991B1B">Template stays unchanged</text>
+
+  <rect x="532" y="166" width="380" height="352" rx="18" fill="#DBEAFE" stroke="#2563EB" stroke-width="3"/>
+  <text x="722" y="202" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#1E3A8A">Container World</text>
+  <rect x="600" y="242" width="244" height="62" rx="13" fill="#334155"/>
+  <text x="722" y="267" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF">Image</text>
+  <text x="722" y="291" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#CBD5E1">read-only stack of layers</text>
+  <path d="M722 318V364" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <path d="M649 364H795" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <path d="M649 364V390" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <path d="M722 364V390" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <path d="M795 364V390" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <rect x="598" y="390" width="92" height="64" rx="10" fill="#2563EB"/>
+  <rect x="608" y="382" width="72" height="14" rx="7" fill="#7C3AED"/>
+  <text x="644" y="427" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF">Container</text>
+  <rect x="676" y="390" width="92" height="64" rx="10" fill="#2563EB"/>
+  <rect x="686" y="382" width="72" height="14" rx="7" fill="#7C3AED"/>
+  <text x="722" y="427" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF">Container</text>
+  <rect x="754" y="390" width="92" height="64" rx="10" fill="#2563EB"/>
+  <rect x="764" y="382" width="72" height="14" rx="7" fill="#7C3AED"/>
+  <text x="800" y="427" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF">Container</text>
+  <text x="722" y="486" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#1E40AF">Each gets a thin writable layer</text>
+
+  <rect x="248" y="546" width="504" height="42" rx="21" fill="#F0FDFA" stroke="#14B8A6" stroke-width="2"/>
+  <text x="500" y="572" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#134E4A">Run creates a live instance. The original template or image remains read-only.</text>
+</svg>

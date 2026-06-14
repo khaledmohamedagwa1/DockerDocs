@@ -1,0 +1,162 @@
+---
+title: Kernel Mechanics
+description: Namespaces, cgroups, capabilities, seccomp — how the kernel keeps containers apart.
+---
+
+import { Callout } from 'nextra/components'
+
+# So How Does a Container Actually *Use* the Host Kernel?
+
+We keep saying "the container shares the host's kernel." Let's pin down what that actually means, mechanically.
+
+## A Container Is Just a Process (or a Group of Processes)
+
+Here's the surprise that throws most people the first time they hear it:
+
+<Callout type="info" emoji="🧠">
+  A container is **not** a tiny VM. A container is just a **regular process** (or a group of regular processes) running on the host — *the kernel has simply given it a private view of the world.*
+</Callout>
+
+If you `ps -aux` on the host, you can literally see the container's processes listed alongside everything else. There's no separate operating system running underneath them. There's no hypervisor. There's no second kernel. There's just:
+
+- The host kernel.
+- Your app, running as a normal process on that kernel.
+- A few kernel features applied to that process to **isolate** it and **limit** it.
+
+That's the whole trick.
+
+## "Depending on the Kernel" = Making System Calls
+
+Every program — in a container or not — ultimately works by asking the kernel for things:
+
+- *"Open this file."*
+- *"Allocate this memory."*
+- *"Send this packet."*
+- *"Create this thread."*
+- *"Read from this socket."*
+
+These requests are called **system calls** (syscalls). They are the **only door** between user mode and kernel mode.
+
+A containerized app makes the **exact same syscalls** as a non-containerized app on the same host. The container doesn't translate anything; it doesn't emulate anything; it doesn't run its own kernel. It just calls into the host kernel like any other process — which is why containers have **almost zero runtime overhead** compared to a VM.
+
+This is also why **a Linux container needs a Linux kernel host** and a **Windows container needs a Windows kernel host** — the syscalls only line up with their own kernel family. (More on this in a moment.)
+
+## So… What Keeps Containers Apart, Then?
+
+If the container is "just a process on the host," then the obvious question is:
+
+> *How is it isolated from the host and from every other container?*
+
+The answer: the kernel itself provides a set of features that the container runtime turns on around the container's processes. The big ones:
+
+### 1. Namespaces — give the container its own *view* of the system
+
+Namespaces are a Linux kernel feature that lets a process see a **private** version of certain global resources. The main ones a container uses:
+
+| Namespace  | What it isolates                                                               |
+| ---------- | ------------------------------------------------------------------------------ |
+| **PID**    | Process IDs — the container sees only its own processes, with its app as PID 1 |
+| **NET**    | Network — its own network interfaces, IPs, routing tables, ports               |
+| **MNT**    | Mount points — its own filesystem layout                                       |
+| **UTS**    | Hostname and domain name                                                       |
+| **IPC**    | Inter-process communication (shared memory, semaphores)                        |
+| **USER**   | User and group IDs — a "root" inside can be a non-root outside                 |
+| **CGROUP** | Its own view of cgroup membership                                              |
+| **TIME**   | Its own clock view (newer kernels)                                             |
+
+So when the container does `ps`, `ifconfig`, `mount`, or `hostname`, it gets answers **specific to itself**, not the host. From inside, it really feels like its own little machine.
+
+### 2. cgroups — *limit* what the container can use
+
+Namespaces decide **what the container can see**. **Control groups (cgroups)** decide **how much it can use**:
+
+- **CPU** — number of cores, CPU shares, CPU quotas
+- **Memory** — hard / soft RAM limits, swap limits
+- **Block I/O** — disk read/write bandwidth and IOPS
+- **Network I/O** — bandwidth shaping
+- **PIDs** — max number of processes
+- **Devices** — which device nodes it may touch
+
+This is what stops a runaway container from eating the whole host. It's also what gives containers the *VM-like feeling* of "this thing has 2 vCPU and 1 GB of RAM."
+
+### 3. Capabilities — *what the container is allowed to ask the kernel to do*
+
+Traditional Unix had only "root or not root." Modern Linux split root's powers into ~40 individual **capabilities** (e.g. `CAP_NET_ADMIN`, `CAP_SYS_ADMIN`, `CAP_SYS_TIME`, `CAP_NET_RAW`…).
+
+When a container starts, the runtime **drops most of them** by default. Even if your app runs as `root` *inside* the container, that "root" can't reboot the host, load kernel modules, change the system clock, or mess with the host's networking — because those capabilities were dropped before your app ever started.
+
+### 4. seccomp + LSMs — *filter individual syscalls*
+
+There are still hundreds of syscalls a container *could* make. Two more kernel features narrow that down:
+
+- **seccomp** — a syscall filter. The runtime installs a profile saying *"these specific syscalls are allowed, everything else is blocked."* Docker's default profile blocks ~40 risky ones.
+- **LSMs (Linux Security Modules)** — **AppArmor** or **SELinux** profiles add mandatory access controls on top: "this process can read these paths, talk to these sockets, and nothing else."
+
+### 5. Union / Overlay Filesystem — its own *file* view
+
+The image layers we built earlier are stacked at runtime using a **union/overlay filesystem** (e.g. `overlayfs`). The kernel presents the merged view through the **mount namespace** so the container sees a single filesystem — its own — even though under the hood it's just stacked read-only layers + a thin writable top layer on the host.
+
+## What Happens When You "Run" a Container
+
+Put all the pieces together. When you run something like `docker run myapp`, the runtime asks the host kernel to:
+
+1. Create **new namespaces** (PID, NET, MNT, UTS, IPC, USER, …) for this container.
+2. Build a unified filesystem from the image's **layers** via overlayfs, and mount it as the new root.
+3. Set up **cgroup limits** (CPU, memory, I/O, …).
+4. **Drop capabilities** down to a safe minimum.
+5. Apply the **seccomp** profile and **AppArmor / SELinux** policy.
+6. Set the **hostname**, environment variables, working directory, user.
+7. Finally — `exec` your app's process inside all of that.
+
+From that moment on, your app is **just a normal process** on the host kernel, except that:
+
+- It sees only **its own** processes (PID namespace).
+- It sees only **its own** filesystem (mount namespace + overlay).
+- It sees only **its own** network stack (network namespace).
+- It can only use what cgroups allow.
+- It can only do what its remaining capabilities + seccomp profile allow.
+
+No new kernel. No new OS. Just **one process, wrapped in kernel-provided isolation**.
+
+## What a Container *Can* and *Can't* Do to the Host
+
+| Container *can*                                    | Container *can't* (by default)                             |
+| -------------------------------------------------- | ---------------------------------------------------------- |
+| Make any **allowed** syscall to the host kernel    | Run a different kernel than the host                       |
+| See and modify files **inside its own mount view** | See or modify host files outside the mounts it was given   |
+| See and signal **its own** processes               | See or signal host processes / other containers' processes |
+| Use up to its **cgroup-allowed** CPU/RAM/IO        | Exceed those limits or starve the host                     |
+| Use its **own** network stack and IPs              | Reconfigure the host's network                             |
+| Be "root" inside its **user namespace**            | Be real root on the host (when user namespaces are on)     |
+
+## The Trade-off Behind the Speed
+
+This shared-kernel design is exactly what makes containers so light and fast — and it's also their biggest security trade-off compared to VMs:
+
+- **All containers on a host share one kernel.** A serious bug in *that* kernel could, in theory, let one container break out and affect the others or the host.
+- A VM, by contrast, gives each workload its **own** kernel — a bigger isolation boundary, at the cost of all the overhead we discussed earlier.
+
+This is why the "containers vs VMs" picture is really **complementary**, not "one wins":
+
+<Callout type="info" emoji="🤝">
+  In production, you'll often see **containers running inside VMs**. The VM gives you a hard kernel-level isolation boundary; the containers inside it give you packaging, density, and DevOps speed.
+</Callout>
+
+That's the model behind almost every modern container platform in production: a fleet of VMs, with containers scheduled on top.
+
+![Container and VM trade-off: containers share one kernel for speed, VMs provide stronger kernel boundaries, and production combines both](/assets/container-vm-tradeoff.svg)
+
+## A Quick Word on Linux vs Windows Containers
+
+Because containers literally call into the host kernel, **the container and the host have to speak the same kernel "language":**
+
+- A **Linux container** needs a **Linux kernel**.
+- A **Windows container** needs a **Windows kernel**.
+
+So how does **Docker Desktop on Windows or macOS** run Linux containers, then?
+
+<Callout type="info" emoji="🪄">
+  It quietly runs a **tiny Linux VM** in the background (on Windows, via **WSL2**; on macOS, via a small hypervisor). The Linux containers run inside *that* VM — sharing **its** Linux kernel — while Docker on your host just gives you a friendly CLI to talk to it.
+</Callout>
+
+It's a beautiful real-world example of the *containers + VMs are complementary* point: when the kernel families don't match, you slip a VM in between to give the containers the kernel they need.

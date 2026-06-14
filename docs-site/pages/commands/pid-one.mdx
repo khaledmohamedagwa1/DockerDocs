@@ -1,0 +1,200 @@
+---
+title: PID 1 — The Critical Bit
+description: Why the first process in a container is special, and what breaks when you ignore it.
+---
+
+import { Callout } from 'nextra/components'
+
+# PID 1 — Why the First Process Is Special
+
+We've already said it more than once: *"a container lives exactly as long as its PID 1."* That's only part of the story. **PID 1** isn't just "the first process" — on Linux it has **special responsibilities and special rules**, and ignoring them is one of the most common sources of weird container behavior.
+
+## Quick Refresher — What Is PID 1?
+
+On every Linux system, the **very first process to start after the kernel boots** is given the process ID **`1`**. Everything else descends from it.
+
+On a normal Linux server, PID 1 is something like **`systemd`** or **`init`** — a heavyweight program written specifically for the job, because PID 1 has duties that no normal program has.
+
+Inside a container, **PID 1 is whatever command you ran**. If you did `docker container run nginx`, then **`nginx` is PID 1**. If you did `docker container run -it alpine sh`, then **`sh` is PID 1**.
+
+<Callout type="warning" emoji="⚠️">
+  That's the catch: most apps were **never written to be PID 1**, and that causes problems.
+</Callout>
+
+## The Special Responsibilities of PID 1
+
+On Linux, the kernel gives PID 1 two unique jobs that **every other process** is exempt from:
+
+**1. Reaping orphaned children (zombie reaping).** When any process's child dies, it doesn't truly disappear — it becomes a **zombie** until its parent calls `wait()` on it. If a parent dies first, all its orphaned children get **re-parented to PID 1**, and PID 1 is then responsible for reaping their zombies. A real init like `systemd` does this automatically. Your web app does not.
+
+**2. Signal handling.** The kernel **does not give PID 1 default signal handlers**. That means signals like `SIGTERM` and `SIGINT`, which would normally kill *any other process*, are **silently ignored by PID 1** unless the program explicitly registers a handler for them.
+
+```mermaid
+flowchart LR
+    subgraph CTR["Container"]
+        P1["PID 1<br/>(main process)"]
+        P2["child"]
+        P3["child"]
+        P1 --> P2
+        P1 --> P3
+    end
+    P1 -. "exits / killed" .-> X((Container stops))
+```
+
+## Scenario 1 — `docker stop` Takes 10 Seconds and Kills Your App Hard
+
+You run a service via a shell wrapper (a very common mistake in Dockerfiles):
+
+```bash
+docker container run -d --name web nginx sh -c "nginx -g 'daemon off;'"
+```
+
+Now stop it:
+
+```bash
+time docker container stop web
+# ... waits ~10 seconds ...
+# real    0m10.5s
+```
+
+**What just happened:**
+
+1. `docker stop` sent **SIGTERM** to PID 1.
+2. PID 1 here is **`sh`** (not `nginx`!). `sh` has no signal handler for `SIGTERM` while it's blocked waiting on a child → the signal is **ignored**.
+3. Nginx never receives the signal — `sh` is sitting between them.
+4. After **10 seconds** (the default grace period), Docker gives up and sends **SIGKILL**, which **cannot be ignored**. Everything is killed instantly.
+5. Nginx didn't get to **flush its logs, close connections, or shut down gracefully**.
+
+**The fix — skip the shell:**
+
+```bash
+docker container run -d --name web nginx                # default CMD is the nginx binary
+# OR explicitly:
+docker container run -d --name web nginx nginx -g "daemon off;"
+```
+
+Now `nginx` itself is PID 1, it **does** have a `SIGTERM` handler, and `docker stop` returns in milliseconds with a clean shutdown.
+
+<Callout type="info" emoji="🧠">
+  **Rule:** in Dockerfiles, use the **exec form** (`CMD ["nginx", "-g", "daemon off;"]`) — not the shell form (`CMD nginx -g 'daemon off;'`). The exec form runs your binary as PID 1 directly. The shell form wraps it in `/bin/sh -c "…"`, which becomes PID 1 instead.
+</Callout>
+
+## Scenario 2 — Zombie Processes Pile Up
+
+Imagine an app that spawns short-lived helper processes (image converters, sidecar scripts, language workers — anything that `fork()`s). If that app is PID 1 and **doesn't reap its grandchildren**, you'll see this build up:
+
+```bash
+docker container exec web ps -ef
+# UID    PID  PPID  STIME  TTY  CMD
+# root     1     0  10:01  ?    /myapp
+# root    27     1  10:01  ?    [worker] <defunct>     ← zombie
+# root    34     1  10:02  ?    [worker] <defunct>     ← zombie
+# root    41     1  10:03  ?    [worker] <defunct>     ← zombie
+```
+
+`<defunct>` = zombie. Each one is using a slot in the kernel's process table. Eventually you hit the limit and the host **can't fork** new processes — at which point everything mysteriously stops working.
+
+**The fix — use `--init`:**
+
+Docker bundles a tiny purpose-built init called **`tini`** (it's the `docker-init` binary you may have noticed in `docker info` and `docker version`). Add **`--init`** to your run command:
+
+```bash
+docker container run -d --init --name web myapp
+```
+
+Now the process tree looks like:
+
+```text
+PID 1 → tini  (proper init: reaps zombies, forwards signals)
+PID 7 → /myapp
+PID … → workers (parented to tini if orphaned → reaped cleanly)
+```
+
+`tini` does the two PID 1 jobs correctly **and** forwards signals to your app — so `SIGTERM` reaches your code, and zombies disappear automatically.
+
+## Scenario 3 — Container Stops "For No Reason" When the Shell Closes
+
+You start an interactive Alpine container:
+
+```bash
+docker container run -it alpine sh
+```
+
+You type some commands, then:
+
+```bash
+/ # exit
+```
+
+The container is **gone** from `docker ps`. *"But I didn't tell it to stop!"*
+
+**Why:** `sh` was PID 1. `exit` ends the shell. PID 1 has terminated → the container's only reason to exist is gone → the kernel tears it down → Docker marks it `Exited (0)`.
+
+<Callout type="info">
+  This isn't a bug, it's the rule: **no PID 1 = no container.** It's the same reason `docker stop` kills the container — both end PID 1.
+</Callout>
+
+If you want to step out without stopping it:
+
+- **Detach** with `Ctrl-P Ctrl-Q` instead of `exit`.
+- Or start the container **detached** (`-d`) with a long-running command, and use `docker exec -it … sh` to enter and exit freely.
+
+## Why PID 1 Is Critical — Summary
+
+| If PID 1 doesn't…               | What happens                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------- |
+| **Handle `SIGTERM`**            | `docker stop` is a 10-second wait + `SIGKILL` — no graceful shutdown              |
+| **Reap zombies**                | The process table fills with `<defunct>` entries — eventually the host can't fork |
+| **Stay running**                | Container exits immediately, no matter what other processes were inside           |
+| **Forward signals to children** | `Ctrl-C`, `SIGTERM`, etc. never reach your real app                               |
+
+## Rules of Thumb
+
+1. **Run your real binary directly** as PID 1 (use exec-form `CMD` in Dockerfiles).
+2. If your app **spawns child processes**, use **`--init`** so something proper handles signals + zombies.
+3. If you absolutely *must* use a shell wrapper, make it `exec` the real binary: `sh -c 'exec myapp "$@"'` — this replaces the shell with your app so your app **becomes PID 1**.
+4. Make sure your app **handles `SIGTERM`** with a clean shutdown path (close DB connections, drain in-flight requests, flush logs).
+
+<Callout type="warning" emoji="🎯">
+  PID 1 is the difference between a container that shuts down in **50 milliseconds, gracefully**, and one that takes **10 seconds and corrupts state** every time you redeploy.
+</Callout>
+
+---
+
+## Stopping Gracefully — SIGTERM vs SIGKILL
+
+```bash
+docker container stop <name|id>
+```
+
+Under the hood, `docker stop` is a two-step polite-then-firm shutdown:
+
+1. Send **`SIGTERM`** to PID 1, asking it to clean up.
+2. Wait **10 seconds** (configurable with `--time`/`-t`).
+3. If the process is still alive, send **`SIGKILL`**.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as You
+    participant D as Docker daemon
+    participant P as PID 1 in container
+    U->>D: docker container stop web
+    D->>P: SIGTERM
+    Note over P: app should flush, close conns, exit
+    alt exits in 10s
+        P-->>D: process exits cleanly ✔
+    else still running
+        D->>P: SIGKILL (after 10s)
+        P-->>D: process force-killed
+    end
+```
+
+**Why this matters:** your application code should **trap SIGTERM** and shut down gracefully (drain connections, flush writes, close DB pools). If it doesn't, you'll get hard kills in production — *and you now know that running through a shell wrapper makes this even worse.*
+
+To kill a container outright in one shot:
+
+```bash
+docker container kill <name|id>      # immediate SIGKILL — no grace period
+docker container rm -f <name|id>     # stop + remove in one step
+```

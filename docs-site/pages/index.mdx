@@ -1,0 +1,136 @@
+---
+title: Docker, Explained
+---
+
+import { Cards, Steps, Callout } from 'nextra/components'
+
+# Docker, Explained
+
+A practical, **ground-up** guide to Docker — built the way I wish someone had explained it to me when I started.
+
+Instead of dumping you into `docker run` and a thousand flags, this guide walks the **question that containers were invented to answer**, builds the model one layer at a time, and only then dives into the CLI.
+
+<Callout type="info" emoji="🧭">
+  **No Docker experience needed.** If you've used a VM, edited a config file, or run a shell command, you're ready. The first half explains *why*; the second half shows you *how*.
+</Callout>
+
+## What you'll learn
+
+By the end of this guide you'll be able to:
+
+- Explain what a container is — and why it isn't a tiny VM.
+- Run, stop, exec into, and clean up containers without Googling.
+- Read images from Docker Hub, understand their layers, and snapshot containers as new images.
+- Read and write a **Dockerfile** that builds a tiny, secure image.
+
+Plan for about **2–3 hours** to read it all, or skim the Foundations and jump to whatever hands-on page you need.
+
+---
+
+## Two parts, in order
+
+<Cards>
+  <Cards.Card title="Part 1 — Foundations" href="/concepts/what-is-a-container">
+    9 short pages that build the mental model: what a container actually is and why it works.
+  </Cards.Card>
+  <Cards.Card title="Part 2 — Hands-on" href="/commands/version-and-info">
+    7 pages of practical CLI walk-throughs, each with the "why you'd use it" baked in.
+  </Cards.Card>
+</Cards>
+
+---
+
+## The journey
+
+A first-timer's path through the guide. Read top-to-bottom, skip whatever you already know.
+
+### Part 1 — Foundations *(why containers, before how)*
+
+<Steps>
+
+### What is a container?
+The 30-second definition — and the question the rest of the guide answers.
+
+### Why VMs exist
+Walk back to the physical-server era to see what VMs were invented to solve.
+
+### The rise of virtualization
+Hypervisors, hardware vs OS virtualization, what a VM actually is.
+
+### The VM tax
+Where VMs start to hurt: reserved resources, licenses, per-VM maintenance.
+
+### Sharing the kernel
+The insight at the heart of containers — keep the kernel, ship only the app.
+
+### Layers
+How containers borrow the **base disk + differential disk** trick from VMs.
+
+### Image vs container
+The mental model that ties it all together.
+
+### Kernel mechanics
+Namespaces, cgroups, capabilities, seccomp — how isolation actually works.
+
+### Concept vs implementation
+"Container" is the idea; Docker, Podman, containerd are implementations.
+
+</Steps>
+
+### Part 2 — Hands-on *(everything you need to actually use it)*
+
+<Steps>
+
+### Install & verify
+`docker version`, `docker info`, and the "is the daemon up?" check.
+
+### Your first container
+`docker container run -it alpine` — three lessons from a single command.
+
+### Run a web server
+Nginx with `-d` and `-p` — detached mode and port mapping explained.
+
+### Containers in depth
+Lifecycle, naming, `exec`, `inspect`, the `docker container …` namespace.
+
+### Images in depth
+Registries, pulling, digests, layers, manifest lists.
+
+### Commit workflow
+The Docker ↔ Git mental model with a full worked example.
+
+### Build with Dockerfile
+Every instruction, multi-stage builds, the best-practice list.
+
+</Steps>
+
+<Callout type="info" emoji="🎯">
+  **Next session** picks up from here: Networking, Volumes, Compose, PID 1, restart policies, and a .NET applied capstone.
+</Callout>
+
+---
+
+## Already know some Docker?
+
+Skip ahead:
+
+<Cards>
+  <Cards.Card title="The Dockerfile cheat sheet" href="/commands/dockerfile#31-cheat-sheet">
+    All Dockerfile instructions on one page.
+  </Cards.Card>
+  <Cards.Card title="Commit workflow" href="/commands/commit-workflow">
+    The Docker ↔ Git mental model with a full worked example.
+  </Cards.Card>
+  <Cards.Card title="Images deep dive" href="/commands/images">
+    Registries, digests, layers, manifest lists — `docker image …` in full.
+  </Cards.Card>
+  <Cards.Card title="Containers deep dive" href="/commands/containers">
+    Lifecycle, exec, inspect, the `docker container …` namespace.
+  </Cards.Card>
+</Cards>
+
+---
+
+<Callout type="info" emoji="📚">
+  This isn't a Docker reference manual — there's plenty of those, and they're better than anything I'd write. It's a **learning path**: each concept builds on the one before it, every command is explained in terms of *why* you'd reach for it.
+</Callout>

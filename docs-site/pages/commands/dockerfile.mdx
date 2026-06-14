@@ -1,0 +1,973 @@
+---
+title: Containerizing an App — Dockerfile
+description: From the first FROM line to a multi-stage production build.
+---
+
+import { Callout } from 'nextra/components'
+
+# Containerizing an App — A Teaching Guide
+
+A complete walk-through of how to turn an application into a Docker image — from the first `FROM` line to a multi-stage production build.
+
+## 1. What Does "Containerizing" Mean?
+
+<Callout type="info" emoji="📦">
+  The process of taking an application and configuring it to run as a container is called **containerizing** (sometimes "Dockerizing").
+</Callout>
+
+In the [Images](/commands/images) and [Containers](/commands/containers) pages we treated images and containers as *given* — we pulled them from a registry. Now we're going to **make our own**. The recipe lives in a small text file called a **`Dockerfile`**, which describes:
+
+- The base image to start from
+- The dependencies to install
+- The code to copy in
+- Any environment / config the app needs
+- The command that should run when the container starts
+
+A Dockerfile is to an image what a `Makefile` is to a binary: **a reproducible, version-controlled build script**.
+
+## 2. The 5-Step Process
+
+The whole workflow is just five steps:
+
+1. **Start** with your application code and its dependencies.
+2. **Write a `Dockerfile`** describing the app, its deps, and how to run it.
+3. **Build** the image with `docker image build`.
+4. **Push** the image to a registry (optional — only if others / production need it).
+5. **Run** containers from the image with `docker container run`.
+
+```mermaid
+flowchart LR
+    A[App code +<br/>dependencies] --> B[Dockerfile]
+    B -->|docker image build| C[(Image)]
+    C -->|docker image push| D[(Registry)]
+    C -->|docker container run| E[Container]
+    D -.->|docker image pull| E
+```
+
+## 3. Anatomy of a Dockerfile
+
+A Dockerfile is a plain text file made of:
+
+- **Comments** — lines starting with `#`.
+- **Instructions** — uppercase keyword followed by its arguments, one per line. Convention: `INSTRUCTION argument`.
+
+The order matters: the **builder reads the file top-to-bottom**, and **each instruction that changes the filesystem becomes its own image layer** (just like the layers we met in the [Images](/commands/images) page).
+
+```dockerfile
+# This is a comment
+INSTRUCTION argument
+```
+
+The instructions you'll meet in this guide:
+
+| Instruction            | Purpose                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `FROM`                 | Base image — the bottom of the layer stack                                |
+| `LABEL` / `MAINTAINER` | Metadata about the image                                                  |
+| `RUN`                  | Execute a command at build time → new layer                               |
+| `COPY` / `ADD`         | Copy files into the image → new layer                                     |
+| `WORKDIR`              | Set the working directory for following instructions                      |
+| `ENV`                  | Set environment variables (persist into containers)                       |
+| `ARG`                  | Build-time variables (do **not** persist into containers)                 |
+| `EXPOSE`               | Document the port the app listens on                                      |
+| `VOLUME`               | Declare a mount point for external storage                                |
+| `CMD`                  | Default command for the container                                         |
+| `ENTRYPOINT`           | The "main executable" the container wraps                                 |
+| `USER`                 | Run subsequent instructions / the container as a non-root user            |
+| `HEALTHCHECK`          | How Docker should test that the app is alive                              |
+| `STOPSIGNAL`           | The signal `docker stop` should send to PID 1                             |
+| `SHELL`                | Override the shell used by shell-form instructions                        |
+| `ONBUILD`              | Triggers that fire when **this image** is used as a base by another build |
+
+## 4. Worked Walk-through — the `psweb` Node.js Dockerfile
+
+We'll use Nigel Poulton's tiny demo app, `psweb` — a Node.js web server.
+
+### Get the code
+
+```bash
+git clone https://github.com/nigelpoulton/psweb.git
+cd psweb
+cat Dockerfile
+```
+
+You'll see something close to this:
+
+```dockerfile
+FROM alpine
+LABEL maintainer="nigelpoulton@hotmail.com"
+RUN apk add --update nodejs nodejs-npm
+COPY . /src
+WORKDIR /src
+RUN npm install
+EXPOSE 8080
+ENTRYPOINT ["node", "./app.js"]
+```
+
+Reading it top-to-bottom — and watching how the layer stack grows — is exactly how Docker reads it:
+
+```mermaid
+flowchart TB
+    L1["Layer 1 — FROM alpine (~5 MB)"]
+    L2["Layer 2 — RUN apk add nodejs nodejs-npm (~46 MB)"]
+    L3["Layer 3 — COPY . /src (~22 KB)"]
+    L4["WORKDIR /src (metadata, no new layer)"]
+    L5["Layer 4 — RUN npm install (~14 MB)"]
+    L6["EXPOSE 8080 (metadata)"]
+    L7["ENTRYPOINT (metadata)"]
+    L7 --> L6 --> L5 --> L4 --> L3 --> L2 --> L1
+```
+
+What each line does:
+
+| #   | Instruction                              | What it does                                                 |
+| --- | ---------------------------------------- | ------------------------------------------------------------ |
+| 1   | `FROM alpine`                            | Base layer — minimal Alpine Linux                            |
+| 2   | `LABEL maintainer=…`                     | Metadata, no new layer                                       |
+| 3   | `RUN apk add --update nodejs nodejs-npm` | Installs Node.js — new layer                                 |
+| 4   | `COPY . /src`                            | Copies app source from build context into `/src` — new layer |
+| 5   | `WORKDIR /src`                           | Sets working dir for subsequent instructions — metadata      |
+| 6   | `RUN npm install`                        | Installs npm dependencies — new layer                        |
+| 7   | `EXPOSE 8080`                            | Documents that the app listens on TCP 8080 — metadata        |
+| 8   | `ENTRYPOINT ["node", "./app.js"]`        | The command PID 1 will run — metadata                        |
+
+<Callout type="info" emoji="🧠">
+  Only instructions that **add files to the filesystem** create new layers. `LABEL`, `WORKDIR`, `EXPOSE`, `ENV`, `CMD`, `ENTRYPOINT`, `USER` etc. only update the image's metadata.
+</Callout>
+
+The rest of this guide is a reference for every instruction you'll meet in a real-world Dockerfile.
+
+## 5. Dockerfile Instruction Reference — `FROM`
+
+```dockerfile
+FROM <image>
+FROM <image>:<tag>
+FROM <image>@<digest>
+```
+
+**Notes:**
+
+- `FROM` **must be the first non-comment instruction** in the Dockerfile.
+- `FROM` can appear **multiple times** in a single Dockerfile — that's how **multi-stage builds** work (see §29).
+- If you omit the tag, Docker assumes `latest`. Pin a real tag (or a digest) for reproducibility.
+- If the image / tag can't be resolved, the build fails immediately.
+
+```dockerfile
+FROM node:20-alpine
+FROM mcr.microsoft.com/dotnet/sdk:8.0
+FROM ubuntu:22.04@sha256:51b67269f3543...
+```
+
+## 6. `LABEL` and `MAINTAINER`
+
+```dockerfile
+LABEL <key>=<value> [<key>=<value> ...]
+MAINTAINER <name>
+```
+
+**`LABEL`** attaches arbitrary key/value metadata to the image — visible via `docker image inspect`. It's the modern, structured replacement for `MAINTAINER`.
+
+**`MAINTAINER`** is **deprecated** but still works. Use `LABEL` instead:
+
+```dockerfile
+# old
+MAINTAINER khaled <khaledmagwa@gmail.com>
+
+# new
+LABEL maintainer="khaled <khaledmagwa@gmail.com>"
+LABEL org.opencontainers.image.source="https://github.com/me/myapp"
+LABEL org.opencontainers.image.version="1.0.0"
+```
+
+The `org.opencontainers.image.*` keys are the **OCI-standard** label schema — registries and tooling use them to display source links, versions, licenses, etc.
+
+## 7. `RUN`
+
+```dockerfile
+RUN <command>                                 # shell form
+RUN ["<executable>", "<param1>", "<param2>"]  # exec form
+```
+
+**`RUN`** executes a command **at build time, inside a temporary container**, and saves the resulting filesystem changes as a new image layer. This is how you install packages, compile code, generate artifacts.
+
+- **Shell form** runs the command through `/bin/sh -c` (Linux) or `cmd /S /C` (Windows). You get all the usual shell features — pipes, redirects, variable expansion.
+- **Exec form** runs the executable directly. No shell, no variable substitution, but no shell dependency either (great for `scratch` / distroless images).
+
+```dockerfile
+RUN apt-get update && apt-get install -y curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+<Callout type="info" emoji="💡">
+  **Chain related commands with `&&` on a single `RUN`** — every `RUN` becomes a new layer. Two separate `RUN apt-get update` / `RUN apt-get install` lines produce two layers, *and* the cached `update` layer can go stale while the `install` layer is reused. The chained form keeps them in lockstep.
+</Callout>
+
+The default shell for the shell form can be changed with the `SHELL` instruction (§22).
+
+## 8. Shell Form vs Exec Form — the Deep Dive
+
+Both `RUN`, `CMD`, and `ENTRYPOINT` support two forms. The choice matters more than it looks.
+
+### Shell form
+
+```dockerfile
+CMD executable param1 param2
+```
+
+The specified binary is executed with an invocation of the shell using `/bin/sh -c`. You can see this clearly if you run a container and then look at `docker ps`:
+
+```bash
+$ docker run -d demo
+15bfcddb11b5...
+$ docker ps -l
+CONTAINER ID   IMAGE         COMMAND                       CREATED
+15bfcddb4312   demo:latest   "/bin/sh -c 'ping localhost'" 2 seconds ago
+```
+
+The command that's actually executed is `/bin/sh -c 'ping localhost'`. That looks fine — but peek inside the running container:
+
+```bash
+$ docker exec 15bfcddb ps -f
+UID    PID  PPID  C  STIME  TTY  TIME      CMD
+root   1    0     0  20:14  ?    00:00:00  /bin/sh -c ping localhost   ← shell
+root   9    1     0  20:14  ?    00:00:00  ping localhost              ← your app
+```
+
+**PID 1 is `/bin/sh`, not `ping`.** That has two practical consequences — both of which we met in [PID 1](/commands/pid-one):
+
+- `/bin/sh` doesn't forward POSIX signals to its children → **`docker stop` waits 10 s and SIGKILLs your app**.
+- If your image **doesn't even have a shell** (scratch, distroless, chiseled images), the container **fails to start** — Docker doesn't check ahead of time.
+
+### Exec form
+
+```dockerfile
+CMD ["executable", "param1", "param2"]
+```
+
+JSON array. Note the **double quotes** (single quotes won't parse). When the exec form is used, the command runs **without a shell**.
+
+```dockerfile
+FROM ubuntu:trusty
+CMD ["/bin/ping","localhost"]
+```
+
+Rebuild and look at the command:
+
+```bash
+$ docker ps -l
+CONTAINER ID   IMAGE         COMMAND                CREATED
+90cd47288780   demo:latest   "/bin/ping localhost"  4 seconds ago
+```
+
+Now `/bin/ping` is being run **directly**, with no intervening shell, and ends up as PID 1.
+
+### The rule
+
+<Callout type="warning" emoji="🎯">
+  **Always prefer the exec form for `CMD` and `ENTRYPOINT`.** It makes PID 1 obvious, plays well with `docker stop` / `SIGTERM`, and works on shell-less base images.
+</Callout>
+
+The one caveat: exec form does **not** do shell processing. `CMD ["echo", "$HOME"]` will print the literal string `$HOME`, not the variable's value. If you need shell expansion, either use shell form deliberately or call the shell yourself:
+
+```dockerfile
+CMD ["sh", "-c", "echo $HOME"]
+```
+
+## 9. `CMD`
+
+```dockerfile
+CMD ["<executable>","<param1>","<param2>"]   # exec form (preferred)
+CMD ["<param1>","<param2>"]                  # as default arguments to ENTRYPOINT
+CMD <command> <param1> <param2>              # shell form
+```
+
+**`CMD`** sets the **default** command (or default arguments) for a container. Key rules:
+
+- Only **the last `CMD`** in a Dockerfile takes effect.
+- Anything passed after the image name on `docker run` **overrides `CMD`** entirely.
+- If `CMD` is used as default arguments for `ENTRYPOINT`, both must be in JSON / exec form (§12).
+- Exec form does no shell processing — `CMD ["echo", "$VAR"]` does not expand `$VAR`.
+
+```dockerfile
+CMD ["node", "./app.js"]
+```
+
+## 10. `ENTRYPOINT`
+
+```dockerfile
+ENTRYPOINT ["<executable>", "<param1>", "<param2>"]   # exec form (preferred)
+ENTRYPOINT <command> <param1> <param2>                # shell form
+```
+
+**`ENTRYPOINT`** configures the container so it behaves like a **specific executable**.
+
+- Anything passed after the image name on `docker run` is **appended as arguments** to the exec-form `ENTRYPOINT` (it does **not** replace it).
+- To replace the `ENTRYPOINT` you need the `--entrypoint` flag.
+- Only the **last `ENTRYPOINT`** in a Dockerfile takes effect.
+- Shell form runs through `/bin/sh -c`, so your executable is **not** PID 1 and **won't receive signals**. To keep PID 1 semantics with shell form, prepend `exec`:
+
+  ```dockerfile
+  ENTRYPOINT exec /usr/local/bin/myapp --serve
+  ```
+
+```dockerfile
+ENTRYPOINT ["/usr/local/bin/myapp"]
+```
+
+## 11. `ENTRYPOINT` vs `CMD` — When to Use Which
+
+Both `ENTRYPOINT` and `CMD` give you a way to declare which executable runs when the container starts. If you want your image to be runnable without extra arguments, **you must specify one of them**. Otherwise:
+
+```bash
+$ docker run alpine
+FATA[0000] Error response from daemon: No command specified
+```
+
+Many base images ship with `CMD ["/bin/sh"]` so that interactive `docker run -it <image>` drops you into a shell. That's fine for a general-purpose base; for **your** image you should be more specific.
+
+### `CMD` for flexibility, `ENTRYPOINT` for committed behavior
+
+Take this Dockerfile:
+
+```dockerfile
+FROM ubuntu:trusty
+CMD ping localhost
+```
+
+Build it as `demo` and run it:
+
+```bash
+$ docker run -t demo
+PING localhost (127.0.0.1) ...
+```
+
+But the user can **override `CMD` trivially** by appending arguments:
+
+```bash
+$ docker run demo hostname
+6c1573c0d4c0
+```
+
+`hostname` ran in place of `ping` — no special flag needed. To override an `ENTRYPOINT` you need `--entrypoint`:
+
+```bash
+$ docker run --entrypoint hostname demo
+075a2fa95ab7
+```
+
+### Rule of thumb
+
+| Use…                     | When…                                                                                                                                                                                                          |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`CMD`** alone          | You want the image to have a sensible default, but the user should be free to **run anything** (e.g. a Ruby image where `CMD irb` is the default, but `docker run ruby ruby -e 'puts "hi"'` should also work). |
+| **`ENTRYPOINT`** alone   | The image is *exclusively* a packaging of one executable — `docker run my-tool …` should behave exactly like running the tool itself. The user is **not** expected to swap the executable.                     |
+| **`ENTRYPOINT` + `CMD`** | You want a fixed executable with **default, overridable arguments** (see §12).                                                                                                                                 |
+
+Of course you can achieve the "always run this" effect with either, but `ENTRYPOINT` **signals intent**: this container is here to run this one command.
+
+## 12. `ENTRYPOINT` and `CMD` Together
+
+Combining the two lets you say *"this container is X, with **these** default arguments that the user may override."*
+
+```dockerfile
+FROM ubuntu:trusty
+ENTRYPOINT ["/bin/ping","-c","3"]
+CMD ["localhost"]
+```
+
+Build and run with no args:
+
+```bash
+$ docker build -t ping .
+$ docker run ping
+PING localhost (127.0.0.1) 56(84) bytes of data.
+64 bytes from localhost: icmp_seq=1 ttl=64 time=0.025 ms
+...
+
+$ docker ps -l
+CONTAINER ID   IMAGE         COMMAND                       CREATED
+82df66a2a9f1   ping:latest   "/bin/ping -c 3 localhost"    6 seconds ago
+```
+
+The final command line is **`ENTRYPOINT` + `CMD` concatenated**. Now override `CMD` by passing a different target:
+
+```bash
+$ docker run ping docker.io
+PING docker.io (162.242.195.84) 56(84) bytes of data.
+64 bytes from 162.242.195.84: icmp_seq=1 ttl=61 time=76.7 ms
+...
+
+$ docker ps -l --no-trunc
+CONTAINER ID   IMAGE         COMMAND                       CREATED
+0d739d5ea4e5   ping:latest   "/bin/ping -c 3 docker.io"    51 seconds ago
+```
+
+The `-c 3` flag is **baked in** because it's part of `ENTRYPOINT` — the user can't accidentally drop it. `localhost` is the **default target**, but the user can swap it.
+
+```mermaid
+flowchart LR
+    CMDLINE["docker run ping docker.io"]
+    ENT["ENTRYPOINT<br/>/bin/ping -c 3"]
+    CMD["CMD<br/>localhost"]
+    OVR["user arg<br/>docker.io"]
+    FINAL["/bin/ping -c 3 docker.io"]
+    ENT --> FINAL
+    CMD -. "overridden by user" .-> FINAL
+    OVR --> FINAL
+```
+
+<Callout type="info">
+  Both forms must be in **exec / JSON form** for this concatenation to work cleanly. And, as always, prefer the exec form.
+</Callout>
+
+## 13. `EXPOSE`
+
+```dockerfile
+EXPOSE <port> [<port> ...]
+EXPOSE <port>/<protocol>
+```
+
+**`EXPOSE`** **documents** that the container listens on a particular port at runtime. It does **not** publish the port to the host — that's `-p` on `docker run`.
+
+```dockerfile
+EXPOSE 8080
+EXPOSE 53/udp 53/tcp
+```
+
+Think of `EXPOSE` as a sign on the door, not a key. Tools like `docker-compose` can read it; humans use it as documentation.
+
+## 14. `ENV`
+
+```dockerfile
+ENV <key> <value>
+ENV <key>=<value> [<key>=<value> ...]
+```
+
+**`ENV`** sets an environment variable that's available:
+
+- To every subsequent instruction in the Dockerfile (via `$KEY` substitution).
+- Inside **every container** started from the resulting image.
+
+```dockerfile
+ENV APP_HOME=/app \
+    NODE_ENV=production \
+    PORT=8080
+
+WORKDIR $APP_HOME
+EXPOSE $PORT
+```
+
+`ENV` persists into the runtime — that makes it perfect for config defaults. **Don't put secrets in `ENV`**; they end up in `docker image inspect` and `docker history`.
+
+The single-pair form (`ENV KEY VALUE`) treats the entire rest of the line as the value (spaces and quotes included). The `KEY=VALUE` form is the modern, less-surprising one.
+
+## 15. `ADD` vs `COPY`
+
+Both copy files from the build context into the image:
+
+```dockerfile
+COPY <src> [<src> ...] <dest>
+COPY ["<src>", ... "<dest>"]    # required if a path contains whitespace
+
+ADD  <src> [<src> ...] <dest>
+ADD  ["<src>", ... "<dest>"]
+```
+
+- `<src>` supports wildcards (Go `filepath.Match`).
+- `<src>` paths are **relative to the build context** (not the host root).
+- `<dest>` is absolute, or relative to `WORKDIR`. If it doesn't exist it's created.
+
+### What `ADD` does extra
+
+`ADD` has two extra superpowers that `COPY` doesn't:
+
+1. **It auto-unpacks local archives** (`.tar`, `.tar.gz`, `.tar.bz2`, etc.) into `<dest>`:
+
+   ```dockerfile
+   ADD foo.tar.gz /tmp/
+   ```
+
+2. **It can fetch URLs** as `<src>`:
+
+   ```dockerfile
+   ADD https://example.com/pkg.tar.bz2 /tmp/
+   ```
+
+   But: URLs are **not** auto-unpacked — only local archives are.
+
+### Why you should use `COPY` 99% of the time
+
+- `COPY` is predictable: file in, file out. No surprise extraction.
+- `COPY` doesn't fetch URLs — and that's a good thing. Use `RUN curl` instead, which gives you exit-code checking, pipes, and the ability to clean up in the same layer.
+- This is a common anti-pattern:
+
+  ```dockerfile
+  ADD http://example.com/pkg.tar.bz2 /tmp/
+  RUN tar -xjf /tmp/pkg.tar.bz2 && make -C /tmp/pkg && rm /tmp/pkg.tar.bz2
+  ```
+
+  The `ADD` and the `rm` are in **different layers**, so the downloaded archive is still in the image — you didn't save any space. Better:
+
+  ```dockerfile
+  RUN curl -sSL http://example.com/pkg.tar.bz2 \
+      | tar -xjC /tmp/pkg \
+      && make -C /tmp/pkg
+  ```
+
+  Piping straight into `tar` means **no archive ever lands on disk**.
+
+<Callout type="warning" emoji="📝">
+  **Rule:** use `COPY` unless you're absolutely certain you need `ADD`'s auto-extract. Some teams say "imagine `ADD` was named `EXTRACT`" — that's how rare its right uses are.
+</Callout>
+
+## 16. `VOLUME`
+
+```dockerfile
+VOLUME ["<path>", ...]
+VOLUME <path> [<path> ...]
+```
+
+**`VOLUME`** declares a mount point that **should hold externally mounted volumes** — either Docker-managed named volumes or host bind mounts. Anything written to that path inside the container goes to the volume, not the writable layer.
+
+```dockerfile
+VOLUME ["/var/lib/postgresql/data"]
+```
+
+`VOLUME` is a **hint and a contract**: it tells operators "data here is persistent — make sure you mount something." If the user doesn't mount anything, Docker auto-creates an anonymous volume on first run.
+
+<Callout type="info">
+  Volumes are a deep topic of their own (durability, backup, sharing between containers) — covered in the next section.
+</Callout>
+
+## 17. `WORKDIR`
+
+```dockerfile
+WORKDIR </path/to/workdir>
+```
+
+**`WORKDIR`** sets the working directory for every following `RUN`, `CMD`, `ENTRYPOINT`, `COPY`, and `ADD`.
+
+- It can be used multiple times — a relative path is resolved against the previous `WORKDIR`.
+- It **creates the directory** if it doesn't exist.
+
+```dockerfile
+WORKDIR /app
+COPY . .              # → copies to /app
+RUN npm install       # → runs in /app
+```
+
+Don't use `RUN cd /app` — it only affects that one `RUN`'s shell, then is forgotten. `WORKDIR` is the right tool.
+
+## 18. `ARG` — Build-Time Variables
+
+```dockerfile
+ARG <name>[=<default value>]
+```
+
+**`ARG`** defines a variable passed at **build time** via `--build-arg`:
+
+```dockerfile
+ARG NODE_VERSION=20
+FROM node:${NODE_VERSION}-alpine
+```
+
+```bash
+docker image build --build-arg NODE_VERSION=22 -t myapp:1.0 .
+```
+
+Key differences vs `ENV`:
+
+| `ARG`                           | `ENV`                                                  |
+| ------------------------------- | ------------------------------------------------------ |
+| **Build-time** only             | Persists into the **running container**                |
+| Disappears after the build      | Visible via `docker image inspect` / `docker exec env` |
+| Same-name `ENV` overrides `ARG` | —                                                      |
+
+<Callout type="warning" emoji="⚠️">
+  **Don't pass secrets via `ARG`.** Build-arg values are visible in `docker image history`. For secrets, use **BuildKit secret mounts** (`--mount=type=secret`).
+</Callout>
+
+Docker has a set of **predefined `ARG`s** you can use without declaring them:
+
+```text
+HTTP_PROXY  / http_proxy
+HTTPS_PROXY / https_proxy
+FTP_PROXY   / ftp_proxy
+NO_PROXY    / no_proxy
+```
+
+These pick up your host's proxy settings automatically so the build can reach the internet from behind corporate proxies.
+
+## 19. `ONBUILD`
+
+```dockerfile
+ONBUILD <Dockerfile INSTRUCTION>
+```
+
+**`ONBUILD`** adds a **trigger** to the image. The trigger fires later, **when someone else uses your image as a base** in their own `FROM`. The triggered instruction is inserted just after their `FROM`, as if they'd written it themselves.
+
+```dockerfile
+# In a "language base image" Dockerfile
+ONBUILD COPY . /app
+ONBUILD RUN npm install
+```
+
+When a downstream user writes `FROM mybase`, those `COPY` and `RUN` are appended to their build automatically.
+
+- Triggers only fire **one level down** — they're not inherited by grandchildren.
+- You can't `ONBUILD FROM`, `ONBUILD MAINTAINER`, or `ONBUILD ONBUILD`.
+- These days, `ONBUILD` is rarely the best answer — **multi-stage builds** (§29) and well-published base images cover most use cases more clearly.
+
+## 20. `STOPSIGNAL`
+
+```dockerfile
+STOPSIGNAL <signal>
+```
+
+**`STOPSIGNAL`** sets the signal that `docker stop` will send to PID 1 — overriding the default `SIGTERM` (see [PID 1](/commands/pid-one)).
+
+```dockerfile
+STOPSIGNAL SIGQUIT      # nginx, for example, treats SIGQUIT as "graceful shutdown"
+STOPSIGNAL 9            # raw signal number also works
+```
+
+Use this when your app interprets a non-default signal as "shut down cleanly."
+
+## 21. `HEALTHCHECK`
+
+```dockerfile
+HEALTHCHECK [<options>] CMD <command>     # run a check inside the container
+HEALTHCHECK NONE                          # disable any inherited check
+```
+
+**`HEALTHCHECK`** tells Docker how to test whether a container is actually serving requests, not just "the process is alive."
+
+- Options:
+  - `--interval=<duration>` (default `30s`)
+  - `--timeout=<duration>` (default `30s`)
+  - `--start-period=<duration>` (default `0s`) — grace period for slow-starting apps
+  - `--retries=<number>` (default `3`)
+- The first check runs `interval` after start, then again every `interval` after the previous one completes.
+- If a check takes longer than `timeout`, it's treated as a failure.
+- After `retries` consecutive failures, the container goes **unhealthy**.
+- Only the **last `HEALTHCHECK`** in a Dockerfile takes effect.
+- Command exit codes:
+  - **`0`** — healthy
+  - **`1`** — unhealthy
+  - **`2`** — reserved (don't use)
+- Up to **4096 bytes** of the check's stdout/stderr are stored — `docker inspect` shows them.
+- When the status changes, Docker emits a `health_status` event.
+
+```dockerfile
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
+  CMD wget -qO- http://localhost:8080/healthz || exit 1
+```
+
+Tools like Docker Compose use this signal to decide when to route traffic, restart, or report a failed deployment.
+
+## 22. `SHELL`
+
+```dockerfile
+SHELL ["<executable>", "<param1>", "<param2>"]
+```
+
+**`SHELL`** changes the **default shell** that shell-form instructions go through (`RUN cmd`, `CMD cmd`, `ENTRYPOINT cmd`).
+
+- Each `SHELL` overrides all previous `SHELL`s for subsequent instructions.
+- Lets you use `zsh`, `bash`, `pwsh`, `cmd`, etc.
+
+```dockerfile
+SHELL ["powershell", "-Command"]   # Windows containers using PowerShell
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]   # safer Bash for Linux
+```
+
+The Bash example above is a classic trick: `-e` (exit on error), `-o pipefail` (a failed command in a pipeline fails the whole line). It turns `RUN curl ... | tar ...` from "silently ignores curl failures" into "fails the build the moment curl fails."
+
+## 23. `USER`
+
+```dockerfile
+USER <username>[:<group>]
+USER <UID>[:<GID>]
+```
+
+**`USER`** sets the user (and optionally the group) for every following `RUN`, `CMD`, and `ENTRYPOINT` — **and** the user that the container's PID 1 runs as.
+
+```dockerfile
+RUN addgroup -S app && adduser -S app -G app
+USER app
+```
+
+By default, every container runs as **root**. That's fine for ephemeral builds and dev, but in production you almost always want to drop privileges. `USER` is the lever.
+
+## 24. Building the Image — `docker image build`
+
+Once the Dockerfile and source code are ready, build the image:
+
+```bash
+docker image build -t web:latest .
+```
+
+| Token           | Meaning                                                                             |
+| --------------- | ----------------------------------------------------------------------------------- |
+| `-t web:latest` | Tag the resulting image as `web:latest`                                             |
+| `.`             | The **build context** — the path the daemon will see as the root for `COPY` / `ADD` |
+
+The dot at the end is the *whole* build context — Docker tars up that directory and ships it to the daemon. That's why **`.dockerignore`** matters: it keeps `bin/`, `obj/`, `node_modules/`, `.git/`, secrets, etc. out of the context.
+
+Verify and inspect:
+
+```bash
+docker image ls
+docker image inspect web:latest
+```
+
+## 25. What the Build Actually Does
+
+The build loop for each non-metadata instruction is identical:
+
+```mermaid
+flowchart LR
+    A[Read next<br/>Dockerfile line] --> B[Spin up a<br/>temp container]
+    B --> C[Run the instruction<br/>inside it]
+    C --> D[Commit the<br/>resulting filesystem<br/>as a new layer]
+    D --> E[Remove the<br/>temp container]
+    E --> A
+```
+
+Per instruction, Docker:
+
+1. Spins up a temporary container from the previous layer.
+2. Runs the instruction inside it.
+3. Saves the resulting filesystem changes as a **new image layer**.
+4. Throws the temporary container away.
+
+That's why your build is just a stack of `docker commit`-style snapshots — and why **layer caching** is so important to build speed.
+
+## 26. Inspecting Build History — `docker image history`
+
+```bash
+docker image history web:latest
+```
+
+Sample output for the `psweb` image:
+
+```text
+IMAGE      CREATED BY                                          SIZE
+fc6..18e   /bin/sh -c #(nop)  ENTRYPOINT ["node" "./a...       0B
+334..bf0   /bin/sh -c #(nop)  EXPOSE 8080/tcp                  0B
+b27..eae   /bin/sh -c npm install                              14.1MB
+932..749   /bin/sh -c #(nop) WORKDIR /src                      0B
+052..2dc   /bin/sh -c #(nop) COPY dir:2a6ed1703749e80...       22.5kB
+c1d..81f   /bin/sh -c apk add --update nodejs nodejs-npm       46.1MB
+336..b92  /bin/sh -c #(nop)  LABEL maintainer=nigelp...        0B
+3fd..f02   /bin/sh -c #(nop)  CMD ["/bin/sh"]                  0B
+<missing>  /bin/sh -c #(nop) ADD file:093f0723fa46f6c...       4.15MB
+```
+
+How to read it:
+
+- Each row is **one Dockerfile instruction**, ordered **bottom-up** (oldest at the bottom).
+- The **`CREATED BY`** column shows the actual instruction (or the shell wrapper for shell-form ones).
+- Only rows with a **non-zero `SIZE`** create new layers — here only 4 of the 9 rows. The rest are metadata.
+
+## 27. Pushing the Image to a Registry
+
+Log in (Docker Hub by default):
+
+```bash
+docker login
+```
+
+For pushing, Docker needs three things: **registry**, **repository**, and **tag**. The repository must include your account namespace:
+
+```bash
+docker image tag  web:latest  asami76/newweb:latest
+docker image push asami76/newweb:latest
+```
+
+```mermaid
+flowchart LR
+    LOCAL["Local image<br/>web:latest"]
+    TAGGED["Tagged copy<br/>asami76/newweb:latest"]
+    REG[("Docker Hub<br/>asami76/newweb")]
+    LOCAL -->|docker image tag| TAGGED
+    TAGGED -->|docker image push| REG
+```
+
+You can also push **multiple tags** to the same repo (e.g. `v2` and `latest` pointing at the same layers):
+
+```bash
+docker image tag web:latest asami76/newweb:v2
+docker image push asami76/newweb:v2
+```
+
+Every tag in the repo will be visible at `https://hub.docker.com/repository/docker/<user>/<repo>`.
+
+## 28. Running the Containerized App
+
+```bash
+docker container run -d --name c1 -p 80:8080 asami76/newweb:latest
+```
+
+| Flag         | Why                                                                           |
+| ------------ | ----------------------------------------------------------------------------- |
+| `-d`         | Detached — run as a background service (see [Running Services](/commands/running-services))          |
+| `--name c1`  | Friendly handle                                                               |
+| `-p 80:8080` | Map host port 80 → container port 8080 (the port `EXPOSE`d in the Dockerfile) |
+
+Test it:
+
+```bash
+curl http://localhost:80      # or open in a browser
+docker container logs c1
+docker container stop c1
+```
+
+That's the whole loop: **Dockerfile → image → registry → container → traffic**.
+
+## 29. Multi-stage Builds
+
+The biggest perf and security win for production images.
+
+A **multi-stage build** is a single Dockerfile with **multiple `FROM` instructions**. Each `FROM` starts a new, named **build stage**. Later stages can **`COPY --from=<stage>`** artifacts out of earlier stages, leaving the build tools behind.
+
+```mermaid
+flowchart LR
+    subgraph S1["Stage: storefront (node)"]
+        N1[npm install] --> N2[npm run build] --> N3["/build/*.js"]
+    end
+    subgraph S2["Stage: appserver (maven)"]
+        M1[mvn dependency:resolve] --> M2[mvn package] --> M3["/target/*.jar"]
+    end
+    subgraph S3["Stage: production (java:8-alpine — tiny)"]
+        F1["COPY --from=storefront ..."] --> F2["COPY --from=appserver ..."] --> F3[ENTRYPOINT java -jar]
+    end
+    N3 -.->|COPY --from| F1
+    M3 -.->|COPY --from| F2
+```
+
+A real-world example — a React frontend + Java/Maven backend, finally shipped on a slim JRE image:
+
+```dockerfile
+# 1. Build the React storefront
+FROM node:latest AS storefront
+WORKDIR /usr/src/atsea/app/react-app
+COPY react-app .
+RUN npm install
+RUN npm run build
+
+# 2. Build the Java application
+FROM maven:latest AS appserver
+WORKDIR /usr/src/atsea
+COPY pom.xml .
+RUN mvn -B -f pom.xml -s /usr/share/maven/ref/settings-docker.xml dependency:resolve
+COPY . .
+RUN mvn -B -s /usr/share/maven/ref/settings-docker.xml package -DskipTests
+
+# 3. Production image — only the artifacts
+FROM java:8-jdk-alpine AS production
+RUN adduser -Dh /home/gordon gordon
+WORKDIR /static
+COPY --from=storefront /usr/src/atsea/app/react-app/build/ .
+WORKDIR /app
+COPY --from=appserver /usr/src/atsea/target/AtSea-0.0.1-SNAPSHOT.jar .
+ENTRYPOINT ["java", "-jar", "/app/AtSea-0.0.1-SNAPSHOT.jar"]
+CMD ["--spring.profiles.active=postgres"]
+```
+
+What you get:
+
+- The final image is built on `java:8-jdk-alpine` (~150 MB), **not** on `node:latest` (~1 GB) or `maven:latest` (~700 MB).
+- The compiler, npm cache, and source tree never reach production.
+- Each stage can be its own caching boundary — changing only the React code won't invalidate the Maven cache.
+
+This is the same pattern the [.NET guide](/commands/languages) uses (build with `sdk`, ship with `aspnet`). **Multi-stage is the default for production Dockerfiles** — single-stage is mostly for demos.
+
+## 30. Best Practices
+
+A short opinionated list, in priority order:
+
+1. **Always use multi-stage builds.** Build with the heavy SDK / toolchain image, ship from a slim runtime image.
+2. **Pin your base image** — `node:20-alpine`, not `node`. For production, pin a **digest** (`@sha256:…`).
+3. **Leverage the build cache.** Order instructions from **least-likely to change** to **most-likely**. For Node:
+
+   ```dockerfile
+   COPY package*.json ./    # rarely changes
+   RUN  npm install         # cached unless package*.json changed
+   COPY . .                 # frequently changes — last
+   ```
+
+4. **One `RUN` per logical step, chained with `&&`.** Avoids stale-cache mismatches and reduces layer count. Always end `apt-get` blocks with `rm -rf /var/lib/apt/lists/*`.
+5. **Use `--no-install-recommends`** with `apt-get install` so you only get hard dependencies — smaller images, smaller attack surface.
+6. **Always use exec form** for `CMD` and `ENTRYPOINT` (`["binary","arg"]`). Real PID 1, real signal handling, works on shell-less images. (See [PID 1](/commands/pid-one) for the deep dive.)
+7. **`.dockerignore` is mandatory.** Without it, `node_modules/`, `bin/`, `obj/`, `.git/`, secrets, IDE caches — all of it — ends up in your build context.
+
+   ```text
+   .git
+   .gitignore
+   .dockerignore
+   Dockerfile
+   **/node_modules
+   **/bin
+   **/obj
+   *.log
+   .env*
+   ```
+
+8. **Don't run as root.** Add a non-root `USER` in the final stage.
+9. **Add a `HEALTHCHECK`** so Docker knows when your app is actually ready, not just running.
+10. **Never bake secrets into the image.** Not via `ENV`, not via `ARG`. Use runtime `-e`, secret managers, or BuildKit `--mount=type=secret`.
+11. **Log to stdout/stderr**, not to files inside the container.
+
+### Squashing — when worth it?
+
+The `docker image build --squash` flag merges all layers into one final layer. Pros: smaller-on-the-wire images, hides intermediate noise. Cons: **breaks layer sharing** across images (each squashed image is its own monolith). Use sparingly; multi-stage is usually a better lever.
+
+## 31. Cheat Sheet
+
+| Instruction                     | Purpose                                         |
+| ------------------------------- | ----------------------------------------------- |
+| `FROM image[:tag][@digest]`     | Base image — first non-comment line             |
+| `LABEL key=value`               | Metadata (modern `MAINTAINER` replacement)      |
+| `RUN cmd` / `RUN ["bin","arg"]` | Build-time command → new layer                  |
+| `CMD ["bin","arg"]`             | Default command/args for the container          |
+| `ENTRYPOINT ["bin","arg"]`      | Fixed executable — args are appended            |
+| `EXPOSE port[/proto]`           | Document the listen port                        |
+| `ENV key=value`                 | Persistent env var (build + runtime)            |
+| `ARG name[=default]`            | Build-time variable (`--build-arg`)             |
+| `COPY src dest`                 | Copy from context → image (preferred)           |
+| `ADD src dest`                  | Copy + auto-extract local archives, + URL fetch |
+| `VOLUME ["/path"]`              | Declare a mount point for persistent data       |
+| `WORKDIR /path`                 | Set working dir for subsequent instructions     |
+| `USER user[:group]`             | Drop privileges                                 |
+| `HEALTHCHECK CMD …`             | Liveness check Docker runs for you              |
+| `STOPSIGNAL SIGNAME`            | Override `docker stop`'s signal                 |
+| `SHELL ["sh","-c"]`             | Override the shell used by shell-form           |
+| `ONBUILD INSTRUCTION`           | Trigger for child builds (rare)                 |
+
+CLI:
+
+| Command                                                  | What it does                                    |
+| -------------------------------------------------------- | ----------------------------------------------- |
+| `docker image build -t name:tag .`                       | Build from `./Dockerfile`                       |
+| `docker image build -f path/to/Dockerfile -t name:tag .` | Build from another Dockerfile                   |
+| `docker image build --build-arg KEY=val …`               | Pass a build-time variable                      |
+| `docker image build --target stage …`                    | Stop at a specific stage in a multi-stage build |
+| `docker image history name:tag`                          | See per-layer commands and sizes                |
+| `docker image inspect name:tag`                          | Full JSON metadata                              |
+| `docker image tag src dst`                               | Add an additional name/tag                      |
+| `docker image push reg/repo:tag`                         | Upload to a registry                            |
+| `docker container run -d --name c1 -p H:C name:tag`      | Run the built image                             |
+
+## 32. Key Takeaways
+
+1. **Containerizing** = wrapping an app and its deps into an image so it can run anywhere Docker runs.
+2. The recipe is the **`Dockerfile`** — version-controlled, reproducible, top-to-bottom.
+3. **Each filesystem-changing instruction = one image layer**, cached and shared between builds. Order instructions to maximize cache hits.
+4. **Exec form (`["bin","arg"]`) is the default** for `CMD` and `ENTRYPOINT`. It puts your binary at PID 1, gives you real signals, and works on shell-less images.
+5. **`CMD` is overridable, `ENTRYPOINT` is committed.** Use them together for "fixed executable, default arguments."
+6. **`COPY` over `ADD`** — unless you specifically need archive auto-extract.
+7. **`EXPOSE` documents, `-p` publishes.** They're not the same thing.
+8. **`ENV` for runtime config, `ARG` for build-time. Neither for secrets.**
+9. **Multi-stage builds** are the default for production: build with the heavy toolchain, ship from a slim runtime. Tiny final images, no build tools at runtime.
+10. **`.dockerignore`, non-root `USER`, `HEALTHCHECK`, pinned digests** — these four turn "it works on my laptop" into "this is production-grade."

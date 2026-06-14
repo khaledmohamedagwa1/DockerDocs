@@ -1,0 +1,132 @@
+---
+title: The VM Tax
+description: Where VMs start to hurt — reserved resources, licenses, support, per-VM maintenance.
+---
+
+import { Callout } from 'nextra/components'
+
+# Where VMs Start to Hurt
+
+VMs were a huge step forward — but as needs grew and the bar for **performance** and **DevOps efficiency** kept rising, the limits of the VM model started to show.
+
+## A VM Is Basically a "Virtual Physical Server"
+
+Let's be honest about what a VM really is: it's a *physical server, just in software*. To stand one up, you still have to:
+
+1. Pick and install an **operating system**.
+2. Patch it, harden it, configure users, networking, etc.
+3. Install all the **runtime and dependencies** your app needs.
+4. Install and configure the **app** itself.
+5. Up-front, **reserve hardware resources** for it — RAM, vCPUs, disk, GPU, network bandwidth.
+
+And once that's done, the resources you assigned are **dedicated to that VM**, whether the app is actively using them or sitting idle.
+
+## The Real Goal vs What We Actually Pay For
+
+Step back and ask: **what is the actual goal?**
+
+<Callout type="info" emoji="🎯">
+  The goal is to **run the app**.
+</Callout>
+
+Now look at everything that comes before "run the app" in a VM:
+
+- the **guest OS** (often gigabytes on disk, hundreds of MB of RAM just to boot)
+- the **kernel**
+- system services, daemons, background processes
+- OS patches and updates
+- the storage and CPU cycles spent just keeping that OS alive
+
+**None of that is your app.** It's all *infrastructure tax* — overhead you pay so the app has somewhere to live. Multiply that by 10, 50, 100 VMs on a host and the waste adds up fast: every VM is dragging around its own full OS, just to run one workload.
+
+## The "VM Tax"
+
+There's actually a name for this overhead — it's commonly called the **VM Tax**: the bundle of costs you pay *per VM* just to keep it alive, **before** you even talk about running your application.
+
+### 1. Reserved Resources You Can't Reuse
+
+When you create a VM you assign it specs: *e.g. 8 vCPU, 16 GB RAM, 200 GB disk*.
+
+- Those resources are **carved out and locked** for that VM.
+- Even when your app is idle at 3 AM, that RAM and CPU **can't be used by anything else**.
+- And out of those locked resources, **a big chunk is consumed by the guest OS itself** — kernel, system services, background daemons, logs — before your app gets a single byte.
+- In practice, you'll often find that **the OS is using more resources than your actual application**.
+
+### 2. The Waste Scales With the Number of VMs
+
+It's annoying on one VM. It becomes painful at scale.
+
+<Callout type="warning" emoji="⚠️">
+  Imagine a cluster of **30 or 40 VMs** on the same physical host(s).
+</Callout>
+
+Each one of those VMs is dragging around:
+
+- its own **full operating system**
+- its own **kernel and system services**
+- its own **reserved CPU / RAM / disk**
+- its own **configuration, patches, and updates**
+
+Multiply the per-VM overhead by 30, 40, 100… and a huge percentage of your hardware is being spent **just running operating systems**, not running applications. That's the heart of the VM Tax.
+
+### 3. Licensing — Paid Per VM
+
+For many enterprise operating systems, **each VM is treated as its own machine** for licensing purposes:
+
+- **Windows Server** (Standard / Datacenter / Enterprise)
+- **Red Hat Enterprise Linux (RHEL)**
+- **SUSE Linux Enterprise**
+- Various commercial middleware on top
+
+So you pay a license **per VM**, not just per physical box. It may be cheaper than a full physical license, but with 30–40 VMs it absolutely adds up — and you're paying that bill *just to run an OS underneath your app*.
+
+### 4. Support Contracts — Also Per VM
+
+Most enterprise OS vendors sell **support contracts** alongside the license (security patches, certified updates, vendor support tickets, SLAs). Those contracts are typically attached to each OS instance you run — i.e. each VM. More VMs → more support seats to pay for.
+
+### 5. Operational Maintenance — Per VM
+
+This is the part teams often underestimate. Every VM needs to be **operated like a real server**:
+
+- OS configuration and hardening
+- Patching and security updates
+- Kernel upgrades and reboots
+- User and access management
+- Log rotation, monitoring agents, antivirus, backup agents
+- Drift detection — "why is VM-17 different from VM-18?"
+
+All of this has to be done **per VM, individually**. Automation tools help (Ansible, Puppet, Chef…), but the *work* is still there, and it grows linearly with the number of VMs.
+
+### The Punchline
+
+Put it all together — **wasted resources + licenses + support + per-VM maintenance** — and what you get is a model where a frighteningly large share of your time, money and hardware is spent **on the OS layer**, not on the application that's supposed to make you money.
+
+<Callout type="warning" emoji="💸">
+  The dirty secret of the VM model: in many clusters, **the OS consumes more resources, attention and budget than the application it was meant to host.**
+</Callout>
+
+```mermaid
+flowchart LR
+    subgraph V["10 VMs"]
+        VK1[Kernel] --- VK2[Kernel] --- VK3[Kernel]
+        VK3 --- VK4[+ 7 more]
+    end
+    subgraph C["10 Containers"]
+        SK[Shared host kernel]
+    end
+```
+
+## Why This Hurts in Practice
+
+- **Performance overhead** — every VM runs a full kernel + OS, eating CPU and RAM that could have gone to actual workloads.
+- **Slow startup** — booting a guest OS takes seconds-to-minutes; not great when you want to scale out *now* in response to traffic.
+- **Heavy images** — VM images are measured in **gigabytes**, slow to move, slow to copy, slow to deploy.
+- **Slow DevOps cycle** — building, shipping, and updating a VM image is much heavier than updating just the app.
+- **Poor density** — fewer workloads per physical host than the hardware could actually support.
+- **Rigid resource allocation** — RAM/CPU is reserved up-front per VM, even when the app is idle.
+
+So the question becomes:
+
+> *If the goal is just to run the app, do we really need to ship and boot an entire operating system around every single one?*
+
+That question is exactly what **containers** were invented to answer — see [Sharing the Kernel](/concepts/share-the-kernel).

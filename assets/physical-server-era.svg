@@ -1,0 +1,40 @@
+<svg width="900" height="520" viewBox="0 0 900 520" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Physical server era architecture</title>
+  <desc id="desc">A single physical server containing hardware, one operating system, and one application with its dependencies.</desc>
+  <rect width="900" height="520" rx="24" fill="#F8FAFC"/>
+  <rect x="42" y="42" width="816" height="436" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+
+  <text x="450" y="90" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="32" font-weight="700" fill="#0F172A">The Physical Server Era</text>
+  <text x="450" y="123" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#475569">One server, one operating system, one application stack</text>
+
+  <rect x="126" y="157" width="648" height="266" rx="18" fill="#E2E8F0" stroke="#334155" stroke-width="3"/>
+  <rect x="156" y="188" width="588" height="68" rx="12" fill="#2563EB"/>
+  <text x="450" y="229" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#FFFFFF">Application + Dependencies</text>
+
+  <rect x="156" y="278" width="588" height="58" rx="12" fill="#14B8A6"/>
+  <text x="450" y="315" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="700" fill="#042F2E">Operating System</text>
+
+  <rect x="156" y="358" width="588" height="44" rx="10" fill="#F59E0B"/>
+  <text x="450" y="386" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#422006">Physical Hardware: CPU, RAM, Disk</text>
+
+  <circle cx="175" cy="443" r="8" fill="#22C55E"/>
+  <circle cx="203" cy="443" r="8" fill="#94A3B8"/>
+  <circle cx="231" cy="443" r="8" fill="#94A3B8"/>
+  <rect x="623" y="435" width="98" height="16" rx="8" fill="#94A3B8"/>
+  <rect x="735" y="435" width="20" height="16" rx="4" fill="#64748B"/>
+
+  <path d="M450 256V278" stroke="#0F172A" stroke-width="3" stroke-linecap="round"/>
+  <path d="M450 336V358" stroke="#0F172A" stroke-width="3" stroke-linecap="round"/>
+  <path d="M441 269L450 278L459 269" stroke="#0F172A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M441 349L450 358L459 349" stroke="#0F172A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="92" y="171" width="88" height="238" rx="12" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+  <rect x="110" y="195" width="52" height="24" rx="4" fill="#CBD5E1"/>
+  <rect x="110" y="239" width="52" height="24" rx="4" fill="#CBD5E1"/>
+  <rect x="110" y="283" width="52" height="24" rx="4" fill="#CBD5E1"/>
+  <circle cx="119" cy="354" r="7" fill="#22C55E"/>
+  <circle cx="145" cy="354" r="7" fill="#F59E0B"/>
+  <rect x="110" y="377" width="52" height="8" rx="4" fill="#94A3B8"/>
+
+  <text x="450" y="462" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#475569">Everything is installed directly on the same machine.</text>
+</svg>

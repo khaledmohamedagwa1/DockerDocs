@@ -1,0 +1,32 @@
+<svg width="980" height="600" viewBox="0 0 980 600" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">What a container really is</title>
+  <desc id="desc">A container is application code, requirements, and needed user-mode operating system bits stacked on top of the host kernel.</desc>
+  <rect width="980" height="600" rx="24" fill="#F8FAFC"/>
+  <rect x="44" y="40" width="892" height="516" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <text x="490" y="86" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#0F172A">So What Is a Container?</text>
+  <text x="490" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#475569">App + requirements + needed user-mode OS bits, on the host kernel</text>
+  <rect x="180" y="420" width="620" height="64" rx="15" fill="#F59E0B" stroke="#D97706" stroke-width="2"/>
+  <text x="490" y="459" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#422006">Host Kernel (already running)</text>
+  <rect x="250" y="330" width="480" height="58" rx="13" fill="#334155"/>
+  <text x="490" y="366" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">OS specification: needed user-mode bits</text>
+  <rect x="290" y="260" width="400" height="58" rx="13" fill="#14B8A6"/>
+  <text x="490" y="296" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#042F2E">Requirements and dependencies</text>
+  <rect x="330" y="190" width="320" height="58" rx="13" fill="#2563EB"/>
+  <text x="490" y="226" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">Your application</text>
+  <rect x="112" y="176" width="170" height="210" rx="16" fill="#EEF2FF" stroke="#6366F1" stroke-width="2"/>
+  <text x="197" y="207" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#3730A3">Container</text>
+  <text x="197" y="238" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#4338CA">Small isolated</text>
+  <text x="197" y="261" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#4338CA">user-mode</text>
+  <text x="197" y="284" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#4338CA">environment</text>
+  <path d="M197 313V354" stroke="#6366F1" stroke-width="4" stroke-linecap="round"/>
+  <path d="M184 341L197 354L210 341" stroke="#6366F1" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="706" y="176" width="162" height="210" rx="16" fill="#F0FDFA" stroke="#14B8A6" stroke-width="2"/>
+  <text x="787" y="207" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#134E4A">System calls</text>
+  <text x="787" y="238" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#0F766E">App asks</text>
+  <text x="787" y="261" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#0F766E">the host kernel</text>
+  <text x="787" y="284" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#0F766E">for files, memory,</text>
+  <text x="787" y="307" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#0F766E">network, CPU</text>
+  <path d="M747 346L668 407" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+  <path d="M685 405L668 407L675 392" stroke="#0F766E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="490" y="525" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#475569">Only the pieces needed by the app are stacked above the shared host kernel.</text>
+</svg>

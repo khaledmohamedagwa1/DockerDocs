@@ -1,0 +1,123 @@
+---
+title: Restart Policies
+description: no, on-failure, always, unless-stopped — when to use each.
+---
+
+import { Callout } from 'nextra/components'
+
+# Restart Policies — Keeping Containers Alive Automatically
+
+By default, when a container's main process exits, the container just **stays exited** — your responsibility to start it again. For real services (web servers, APIs, databases) that's the opposite of what you want: you want Docker to **bring them back automatically** after a crash, a host reboot, or a daemon restart.
+
+**Restart policies** are how you tell Docker *"if this container ever stops, here's what to do."*
+
+## How to Set It
+
+```bash
+docker container run -d --restart=<policy> --name web nginx
+```
+
+Change the policy on an existing container without recreating it:
+
+```bash
+docker container update --restart=<policy> web
+```
+
+## The Four Strategies
+
+Docker supports exactly four restart policies:
+
+| Policy               | Triggers a restart when…                                                               | Survives `docker stop`?                                                   | Survives **daemon / host** restart?                                       |
+| -------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **`no`** *(default)* | Never                                                                                  | —                                                                         | —                                                                         |
+| **`on-failure[:N]`** | The container **exits with a non-zero code** (i.e. crashed). Optional max retries `N`. | Yes (stop wins)                                                           | Only restarts containers that were running and previously exited non-zero |
+| **`always`**         | The container exits **for any reason** — even exit code 0 or a manual stop             | **No** — even if you `stop` it, the daemon will start it again on restart | **Yes**                                                                   |
+| **`unless-stopped`** | Same as `always`, **except** if you manually `stop` it, it stays stopped               | **Yes** — manual stop is respected                                        | **Yes** (unless you had stopped it)                                       |
+
+### `no` (default)
+
+```bash
+docker container run --restart=no alpine echo hi
+```
+
+Container runs once. Exits. Done. Docker does **nothing** to bring it back. Use for one-shot tasks, batch jobs, or local experiments.
+
+### `on-failure[:N]`
+
+```bash
+docker container run -d --restart=on-failure:5 my-worker
+```
+
+Only restarts if the process **exits with a non-zero status** (crashed, threw an unhandled exception, etc.). If it exits cleanly with `0`, Docker leaves it alone. The optional `:N` caps the number of consecutive retries (e.g. `:5` means give up after 5 failed restarts). Without `:N`, Docker keeps retrying forever.
+
+Best for: **batch / cron-like jobs** where success means "done" but a crash should retry a few times.
+
+### `always`
+
+```bash
+docker container run -d --restart=always nginx
+```
+
+Restart on **any** exit — clean exits, crashes, manual stops, host reboots, all of it. Docker treats `always` containers as essentially **mandatory** — even `docker stop` only stops them temporarily; the next daemon start brings them back.
+
+Best for: **critical services you never want to be down**, where even "I stopped it on purpose" probably means "I'm fixing something quickly and want it back when the daemon restarts."
+
+### `unless-stopped`
+
+```bash
+docker container run -d --restart=unless-stopped nginx
+```
+
+Identical to `always`, with **one important difference**: if you **manually** `docker stop` the container, it stays stopped — even across daemon/host restarts. The daemon will only auto-restart it if it crashed or exited on its own.
+
+Best for: **production services** where you *do* want operators to be able to stop a container intentionally and have that stick. **This is the most-used policy in practice.**
+
+## Quick Decision Guide
+
+| If you want…                                     | Use                                           |
+| ------------------------------------------------ | --------------------------------------------- |
+| "Run once and stop, like a script"               | `no`                                          |
+| "Retry a failed job a few times, then give up"   | `on-failure:N`                                |
+| "Stay up no matter what — even ignore my `stop`" | `always`                                      |
+| "Stay up, but respect my manual stops"           | `unless-stopped` ← **the production default** |
+
+```mermaid
+flowchart LR
+    A([Container exits]) --> B{Restart policy}
+    B -- no --> EXIT([stay Exited])
+    B -- always --> A2([restart])
+    B -- unless-stopped & not manually stopped --> A2
+    B -- unless-stopped & manually stopped --> EXIT
+    B -- on-failure & exit ≠ 0 --> A2
+    B -- on-failure & exit = 0 --> EXIT
+```
+
+## Quick Demo — `always`
+
+```bash
+docker container run --name neversaydie -it --restart always alpine sh
+# inside the container:
+exit
+# back on the host:
+docker container ls
+docker container inspect neversaydie | grep -i RestartCount
+```
+
+You'll see the container is right back up, and `RestartCount` keeps climbing.
+
+## How Docker Decides When to Retry
+
+For `on-failure`, `always`, and `unless-stopped`, Docker uses **exponential backoff** between restart attempts — it waits a bit longer each time (100 ms, then 200 ms, 400 ms, … up to ~1 minute) so a tight crash loop doesn't burn the host. If the container stays up for **at least 10 seconds**, Docker resets the counter.
+
+## Verify the Policy
+
+```bash
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' web
+docker inspect -f '{{.HostConfig.RestartPolicy.MaximumRetryCount}}' web
+```
+
+## One Last Note
+
+<Callout type="info">
+  Restart policies are how plain `docker container run` keeps a container alive across crashes and reboots. They're the right tool for single-host setups — pick `unless-stopped` for almost any real service.
+</Callout>

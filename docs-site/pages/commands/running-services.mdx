@@ -1,0 +1,112 @@
+---
+title: Running Services
+description: Nginx, port mapping, foreground vs detached — the long-running container pattern.
+---
+
+import { Callout } from 'nextra/components'
+
+# Detached Mode and Port Mapping — the Nginx Walkthrough
+
+Running with `-it` attaches your terminal to the container. For long-running services, you want **detached** mode — the container runs in the background.
+
+```bash
+docker container run -d -p 8080:80 nginx
+```
+
+**Purpose:** start an **Nginx web server** inside a container, expose it on port **8080** of your host, and leave it running in the background. Opening [http://localhost:8080](http://localhost:8080) in a browser shows the Nginx welcome page — served entirely from inside the container.
+
+## What Is Nginx?
+
+**Nginx** (pronounced *"engine-x"*) is one of the most widely used pieces of server software in the world. It's three things in one:
+
+- **Web server** — serves static files (HTML, CSS, JS, images) very fast.
+- **Reverse proxy** — sits in front of application servers and forwards requests to them.
+- **Load balancer** — spreads traffic across multiple backend servers.
+
+It's lightweight, battle-tested, and shows up in front of huge portions of the public internet. The official image (`nginx`) is one of the most-pulled images on Docker Hub — perfect for trying out port mapping because it gives you a **visible result in the browser**.
+
+By default, the official Nginx image **listens on port 80 inside the container.**
+
+## The `-p` (Port Mapping) Flag
+
+`-p host:container` connects a port on **your host machine** to a port **inside the container**:
+
+```text
+-p 8080:80
+   ^^^^  ^^
+   host  container
+```
+
+- **`80`** = the port Nginx listens on **inside** the container.
+- **`8080`** = the port on **your machine** that forwards to it.
+
+Without this flag, the container's port is **isolated by its network namespace** and unreachable from outside. With it, Docker sets up a tiny network bridge so anything hitting `host:8080` is forwarded to `container:80`.
+
+You can change either side: `-p 80:80` (host port 80 → container 80), `-p 9000:80` (host 9000 → container 80), etc.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant H as Host:8080
+    participant C as Container:80 (nginx)
+    B->>H: HTTP GET /
+    H->>C: forwarded via -p 8080:80
+    C-->>H: 200 OK + index.html
+    H-->>B: page rendered
+```
+
+## The `-d` (Detached) Flag
+
+`-d` (`--detach`) tells Docker:
+
+<Callout type="info" emoji="🎯">
+  *"Start the container in the background and give me my shell back. Just print the container ID and exit."*
+</Callout>
+
+Use it for **long-running services** (web servers, databases, message brokers) — anything you want to run continuously without tying up a terminal.
+
+## What Happens **Without** `-d`?
+
+```bash
+docker container run -p 8080:80 nginx        # no -d
+```
+
+The container runs in the **foreground**, **attached** to your terminal:
+
+- Your shell is **frozen on this command** until the container stops — you can't type anything else in this terminal.
+- Nginx's **logs stream live** into your terminal (access logs and error logs).
+- The site still works at [http://localhost:8080](http://localhost:8080) — port mapping doesn't depend on `-d`.
+- Pressing **`Ctrl-C`** sends a stop signal to PID 1 inside the container → Nginx exits → the container stops.
+
+It's the same container, the same Nginx — just attached to your terminal instead of running in the background.
+
+## Quick Rule
+
+| Flag                | Use when                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------ |
+| **`-d`**            | You want a service to keep running and free your terminal (typical web/API/DB case). |
+| **No `-d`**         | You want to watch the logs live or quickly try something and `Ctrl-C` out of it.     |
+| **`-it`** (no `-d`) | You want an **interactive shell** inside the container (Alpine demo earlier).        |
+
+## Verify It
+
+```bash
+docker container ls                 # see the nginx container with 0.0.0.0:8080->80/tcp
+curl http://localhost:8080          # or open in a browser → Nginx welcome page
+docker container logs <name>        # peek at the access/error logs
+docker container stop <name>        # stop it when you're done
+```
+
+To open a shell inside an already-running container:
+
+```bash
+docker container exec -it <name> bash
+# (or sh, for alpine-based images)
+```
+
+<Callout type="info">
+  `docker exec` starts a **new** process inside the container. It does **not** restart the main process — so when you `exit`, the container keeps running.
+</Callout>
+
+Detach without killing: **`Ctrl-P Ctrl-Q`** while you're attached to a container's TTY.

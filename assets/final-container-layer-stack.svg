@@ -1,0 +1,42 @@
+<svg width="1000" height="640" viewBox="0 0 1000 640" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Final container as the sum of all layers</title>
+  <desc id="desc">A running container presents a single unified filesystem to the application by merging read-only image layers with a thin writable runtime layer on top.</desc>
+  <rect width="1000" height="640" rx="24" fill="#F8FAFC"/>
+  <rect x="44" y="40" width="912" height="556" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+
+  <text x="500" y="86" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#0F172A">Final Container = Sum of Layers</text>
+  <text x="500" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#475569">The runtime merges layers into one normal filesystem view</text>
+
+  <rect x="130" y="164" width="360" height="350" rx="18" fill="#EEF2FF" stroke="#6366F1" stroke-width="3"/>
+  <text x="310" y="200" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#3730A3">Layer Stack on Disk</text>
+
+  <rect x="178" y="232" width="264" height="44" rx="10" fill="#7C3AED"/>
+  <text x="310" y="260" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">Thin writable layer</text>
+  <text x="310" y="292" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#4338CA">Container's own .avhd-like diff</text>
+
+  <rect x="178" y="314" width="264" height="38" rx="9" fill="#2563EB"/>
+  <text x="310" y="338" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">Layer N: app code</text>
+  <rect x="178" y="360" width="264" height="38" rx="9" fill="#14B8A6"/>
+  <text x="310" y="384" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#042F2E">Layer N-1: app dependencies</text>
+  <rect x="178" y="406" width="264" height="38" rx="9" fill="#334155"/>
+  <text x="310" y="430" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">Layer N-2: runtime / libs</text>
+  <rect x="178" y="452" width="264" height="38" rx="9" fill="#F59E0B"/>
+  <text x="310" y="476" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#422006">Layer 1: OS specification</text>
+
+  <path d="M518 338H592" stroke="#64748B" stroke-width="5" stroke-linecap="round"/>
+  <path d="M577 321L594 338L577 355" stroke="#64748B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="556" y="310" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#334155">overlayfs</text>
+  <text x="556" y="372" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#475569">merge view</text>
+
+  <rect x="618" y="190" width="260" height="248" rx="18" fill="#F0FDFA" stroke="#14B8A6" stroke-width="3"/>
+  <text x="748" y="226" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#134E4A">What the App Sees</text>
+  <rect x="660" y="260" width="176" height="42" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="2"/>
+  <text x="748" y="287" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F766E">/app</text>
+  <rect x="660" y="314" width="176" height="42" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="2"/>
+  <text x="748" y="341" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F766E">/usr/lib</text>
+  <rect x="660" y="368" width="176" height="42" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="2"/>
+  <text x="748" y="395" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F766E">/etc</text>
+
+  <rect x="230" y="535" width="540" height="48" rx="14" fill="#F59E0B" stroke="#D97706" stroke-width="2"/>
+  <text x="500" y="565" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700" fill="#422006">Host kernel underneath the merged filesystem</text>
+</svg>

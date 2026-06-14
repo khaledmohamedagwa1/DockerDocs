@@ -1,0 +1,67 @@
+---
+title: Why Virtual Machines Exist
+description: To understand containers, start with the problem VMs were invented to solve.
+---
+
+# Why Do We Need Virtual Machines?
+
+To understand VMs, let's start from the very beginning — **before** they existed.
+
+## The Physical Server Era
+
+In the early days, the model was simple:
+
+- You had a **physical server** with a fixed set of specs (CPU, RAM, disk).
+- You installed an **operating system** directly on the hardware.
+- On top of that OS, you installed your **application** and all of its **dependencies**.
+- That was it — *one server, one OS, one app stack.*
+
+![Physical server era: one physical server with one operating system and one application stack](/assets/physical-server-era.svg)
+
+For a while, this worked fine. But as systems grew, this model started to break down.
+
+## The Problems With Physical Servers
+
+### 1. Running multiple apps on the same server is painful
+
+If you wanted to host more than one application on the same machine, you ran into:
+
+- **Dependency conflicts** — App A needs Python 3.8, App B needs Python 3.11. Same OS, same global packages, constant fights.
+- **No isolation** — if one app crashed the OS, leaked memory, or hogged the CPU, **every other app on that server went down with it**.
+- **Security risks** — a vulnerability in one app could expose every other app sharing the same OS.
+- **Conflicting configurations** — different apps wanting different versions of system libraries, web servers, or environment settings.
+
+![Dependency conflicts: two apps on one shared OS require different runtime and library versions](/assets/dependency-conflicts.svg)
+
+This is often called **dependency hell**: every app depends on the same shared OS-level packages, but each app may need a different version.
+
+**Dependency hell matrix:**
+
+| App                    | Runtime needed            | Library needed             | What happens on one shared OS                           |
+| ---------------------- | ------------------------- | -------------------------- | ------------------------------------------------------- |
+| App A                  | Python 3.8                | OpenSSL 1.1                | Works only if the server keeps the older dependency set |
+| App B                  | Python 3.11               | OpenSSL 3.x                | Works only if the server upgrades the dependency set    |
+| Shared physical server | One global Python install | One global OpenSSL install | Upgrading for one app can break the other app           |
+
+### 2. Hardware was getting more and more powerful
+
+Over time, servers came with way more CPU cores, RAM, and disk than a single application could ever use. So you ended up with two bad options:
+
+- **One app per server** → massive **waste** of expensive hardware (most of the server sitting idle).
+- **Many apps per server** → all the conflict and isolation problems above.
+
+### 3. Slow and expensive to scale
+
+Need a new environment for testing? Buy a new server, rack it, install the OS, configure it. That's **weeks**, not minutes.
+
+### 4. Hard to move things around
+
+An app was tightly coupled to the exact server it was installed on. Migrating it to new hardware meant reinstalling and reconfiguring everything from scratch.
+
+## The Idea That Solved It
+
+What if we could take **one powerful physical server** and **slice it up** into multiple smaller, fully isolated "machines" — each one acting like its own independent computer with its own OS, its own apps, and its own resources?
+
+![One physical server sliced into multiple isolated virtual machines](/assets/physical-server-to-vms.svg)
+
+That idea is exactly what a **Virtual Machine** is — and that's what we'll look at next.

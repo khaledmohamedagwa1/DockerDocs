@@ -1,0 +1,90 @@
+---
+title: Concept vs Implementation
+description: Container is the idea; Docker, Podman, containerd are implementations.
+---
+
+import { Callout } from 'nextra/components'
+
+# "Container" Is a Concept — Docker Is One Implementation
+
+A really important point that's easy to miss: just like **"Virtual Machine"** is a concept that's implemented by many different technologies, **"Container"** is *also* just a concept. The way you actually **build, ship, and run** them is a separate engineering choice — and there are several tools that do it, each with different trade-offs.
+
+## The Same Story We Saw With VMs
+
+Think back to the VM world. *"Virtual Machine"* is the idea — *"a software-emulated computer with its own OS, running on a hypervisor."* But the **implementations** are many:
+
+| Concept             | Implementations                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| **Virtual Machine** | VMware ESXi / Workstation, Microsoft Hyper-V, KVM, Xen, Oracle VirtualBox, Parallels, QEMU… |
+
+You can run a VM on any of those, and the *concept* is the same — but the tooling, file formats, performance, ecosystem, and management story are all different.
+
+## Container Implementations
+
+Containers are exactly the same. The **concept** is *"an isolated user-mode bundle sharing the host kernel."* The **implementations**:
+
+| Concept       | Implementations                                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Container** | **Docker**, Podman, containerd, CRI-O, LXC / LXD, runc, Buildah, rkt (deprecated), Windows Server Containers, Hyper-V Containers… |
+
+Each tool plays a different role: some focus on **building** images, some on **running** them, some on **orchestrating** them at scale.
+
+## Docker Is the Most Common (But Not the Only One)
+
+When most people say *"container,"* they actually mean *"Docker container"* — because **Docker** is by far the most popular implementation. It was the tool that made containers mainstream around 2013–2014 by giving developers a clean CLI, an image format (the **OCI image spec** grew out of it), and a public registry (**Docker Hub**).
+
+But it's worth remembering: **Docker is one product** built on top of the underlying kernel features (namespaces, cgroups, overlayfs, etc.). You can swap it out — other tools like **containerd** or **CRI-O** can run the same OCI-standard images, just with different management surfaces.
+
+## Two Container Worlds, Defined by the Kernel
+
+Regardless of *which* tool you use, the **kernel divide** we saw earlier still rules everything:
+
+- **Linux containers** — run on a Linux kernel. By far the most common kind. Everything you'll see in tutorials and cloud platforms is Linux containers unless explicitly stated.
+- **Windows containers** — run on a Windows kernel. Used mainly for legacy `.NET Framework`, IIS, or other Windows-only workloads. Come in two flavors: **Windows Server Containers** (true shared-kernel) and **Hyper-V Containers** (each one wrapped in its own micro-VM for stronger isolation).
+
+A container is **always** one of these two kinds — defined by the **kernel it expects**, not by where the *tooling* is installed.
+
+## The Tooling Runs Almost Anywhere
+
+Here's where it gets confusing for newcomers, so let's separate the two cleanly:
+
+| Thing                                              | Where it can live                                                                                              |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| The **container tooling** (Docker / Podman / etc.) | **Linux, Windows, macOS** — install it on whatever workstation or server you like                              |
+| The **container itself** (the running workload)    | Only on a **matching kernel** — Linux containers need a Linux kernel, Windows containers need a Windows kernel |
+
+So:
+
+- **Docker on Linux** → Linux containers run natively, sharing the host kernel. (The "pure" case.)
+- **Docker Desktop on Windows** → uses **WSL2** behind the scenes to provide a Linux kernel; Linux containers run inside that. (Native Windows containers also possible via Windows kernel.)
+- **Docker Desktop on macOS** → spins up a tiny **Linux VM** under the hood; Linux containers run inside it.
+
+The CLI feels identical in all three cases. Under the hood, the kernel story is very different — and it always comes back to: **a container needs the kernel it was built for.**
+
+## The Mental Model
+
+So when you hear *"container,"* keep these three layers separate in your head:
+
+<Callout type="info" emoji="🧠">
+  1. **The concept** — an app + its user-mode dependencies, sharing the host kernel.
+  2. **The implementation** — Docker, Podman, containerd, LXC, CRI-O, … (Docker is the default mental picture for most people).
+  3. **The kernel family** — Linux or Windows. This is what *truly* dictates where the container can run.
+</Callout>
+
+Confuse these and you'll trip over questions like *"why can't my Linux container run directly on Windows?"* or *"is `containerd` a replacement for Docker?"* Keep them separate and the whole ecosystem suddenly makes sense.
+
+---
+
+## Could We Just Merge All the Layers Into One?
+
+Technically, yes — nothing physically stops you from squashing every layer into one big flat image. The runtime would still work just fine.
+
+But in practice:
+
+<Callout type="warning" emoji="⚠️">
+  **You generally *don't* want to merge them. Keeping them separate is the whole point.**
+</Callout>
+
+The moment you collapse layers, you lose almost every efficiency benefit we just built up (sharing, caching, fast pulls, fast rebuilds, smaller registries, easy rollbacks). The layers aren't just an internal detail — they're where the magic lives.
+
+Ready for the CLI? Jump to [version & info](/commands/version-and-info) and [your first container](/commands/interactive-alpine).

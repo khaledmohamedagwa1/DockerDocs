@@ -1,0 +1,126 @@
+---
+title: Sharing the Kernel
+description: The insight at the heart of containers — keep the kernel, ship only the app.
+---
+
+import { Callout } from 'nextra/components'
+
+# The Big Insight: Ship the App, Skip the OS
+
+Let's reframe the problem. What we actually want to ship is:
+
+- **the application**
+- **its dependencies**
+
+That's it. **Without** dragging a whole operating system along with it — because, as we just saw, the OS is the heaviest, most expensive, and most painful part of the whole picture.
+
+So the question becomes:
+
+<Callout type="info" emoji="❓">
+  *Can we package only the app + its dependencies and somehow run it without giving it its own full OS?*
+</Callout>
+
+![Ship the app and dependencies without dragging a full operating system along](/assets/ship-app-skip-os.svg)
+
+To answer that, we need to look at how an OS is actually built.
+
+## An OS Has Two Layers: Kernel Mode and User Mode
+
+A modern operating system is essentially split into two halves:
+
+### Kernel Mode — the part that talks to hardware
+
+When you boot a machine (or a VM), the first thing the OS does is bring up the **kernel**. The kernel is the privileged, low-level core of the OS, and it's responsible for the *"black, plumbing"* work:
+
+- Discovering and managing **hardware** — CPU, RAM, motherboard, disks, network cards, GPUs
+- **Memory management** — who gets what RAM, virtual memory, paging
+- **Process scheduling** — who gets to run on the CPU and when
+- **Filesystem and I/O** — reading and writing to disks
+- **Networking stack** — packets in and out
+- **System calls** — the interface every program uses to ask the OS for anything
+
+This is the layer that actually **communicates with the hardware**.
+
+### User Mode — the part the human (and apps) see
+
+On top of the kernel sits **user mode**: everything that runs *without* hardware privileges. That includes:
+
+- The **GUI / desktop environment**
+- The **login screen** where you type your username and password
+- The **shell / command-line interface**
+- System services and daemons
+- And — most importantly for us — **applications**
+
+User-mode programs can't touch the hardware directly. Whenever they need something (read a file, send a packet, allocate memory) they ask the **kernel** via a system call.
+
+## What Do We Actually Need to Run an App?
+
+Here's the key observation:
+
+<Callout type="info" emoji="💡">
+  An application doesn't really care about *most* of user mode. It doesn't need its own GUI. It doesn't need its own login screen. It doesn't even need its own kernel. What it needs is **a kernel** to make system calls into — and a kernel is **already running** on the host.
+</Callout>
+
+So if we have a host (physical machine or VM) that's already running a Linux kernel — **why install a second one inside a VM just to run an app?**
+
+## The Idea Behind Containers
+
+What if multiple apps could just **share the host's kernel**, while still each having their **own isolated user-mode environment** (their own files, libraries, dependencies, processes, network view)?
+
+That single idea is the heart of what a container is:
+
+<Callout type="info" emoji="🐳">
+  **A container = your app + its user-mode dependencies, running on top of the host's existing kernel — no extra OS, no extra kernel, no extra hypervisor.**
+</Callout>
+
+## What This Gets Us
+
+Once containers share the host kernel, the entire **VM Tax** starts to disappear:
+
+| VM World                                   | Container World                                     |
+| ------------------------------------------ | --------------------------------------------------- |
+| Each VM ships a full guest OS              | Containers ship only the app + its dependencies     |
+| Each VM has its own kernel                 | All containers share the host's kernel              |
+| OS licenses paid **per VM**                | No per-container OS license — the kernel is one     |
+| Support contracts paid **per VM**          | One host OS to support, not N guest OSes            |
+| Patch and maintain **per VM**              | Patch the host kernel once — all containers benefit |
+| Reserved RAM/CPU just to keep the OS alive | Almost all resources go directly to the app         |
+| Image size in **gigabytes**                | Image size in **megabytes**                         |
+| Boot time in **seconds–minutes**           | Start time in **milliseconds–seconds**              |
+
+The wins compound:
+
+- **No more N copies of the OS** sitting in RAM and on disk doing the same job.
+- **No more N OS licenses** to pay for.
+- **No more N OS support contracts.**
+- **No more patching N guest OSes** for the same kernel CVE — you patch the host once.
+- **No more massive attack surface** per workload — the user-mode footprint per container is tiny.
+- **Far higher density** — many more workloads per physical host.
+
+<Callout type="info" emoji="🦸">
+  The container's superpower is exactly this: **one shared kernel, many isolated app environments on top.**
+</Callout>
+
+```mermaid
+flowchart TB
+    HW2[Physical Hardware]
+    HOST2[Host OS + shared Kernel]
+    ENG[Container Engine]
+    subgraph CTS["Containers"]
+        direction LR
+        K1["Container 1<br/>libs + App"]
+        K2["Container 2<br/>libs + App"]
+        K3["Container 3<br/>libs + App"]
+        K4["Container 4<br/>libs + App"]
+    end
+    HW2 --> HOST2 --> ENG --> K1
+    ENG --> K2
+    ENG --> K3
+    ENG --> K4
+```
+
+In one line:
+
+> **Hypervisors perform _hardware_ virtualization. Containers perform _OS_ virtualization.**
+
+This is the model we were looking for — and it's exactly the one containers implement. Next: how do we actually *build* one? → [Layers](/concepts/layers).

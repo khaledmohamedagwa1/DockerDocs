@@ -1,0 +1,446 @@
+---
+title: Docker Networking
+description: How Docker connects containers to each other, to the host, and to the outside world — from the default bridge to multi-host overlay.
+---
+
+import { Callout } from 'nextra/components'
+
+# Docker Networking — A Teaching Guide
+
+A complete walk-through of how Docker connects containers to each other, to the host, and to the outside world — from the default `bridge` to multi-host `overlay`.
+
+## 1. Why Networking Matters
+
+A container in isolation is a vacuum-sealed process — no inbox, no outbox. The moment you want to do anything useful, you need answers to three questions:
+
+- How does my **frontend container** talk to my **API container**?
+- How does my **API container** talk to **a database on the host** or a service on the corporate LAN?
+- How does **a browser on the internet** reach my containerized app?
+
+Docker's networking layer is what makes all three answers possible — without you having to know `iptables` by heart.
+
+## 2. The Three Problems Docker Networking Solves
+
+```mermaid
+flowchart TB
+    subgraph H["Docker host"]
+        C1[Container A] <--> C2[Container B]
+        C2 <--> LAN[Other host on the LAN]
+        C2 <--> INET[Public internet]
+    end
+```
+
+Three connectivity scenarios cover practically everything you'll ever do:
+
+1. **Container ↔ container** on the same host (the most common case).
+2. **Container ↔ external network** (the host's LAN, the internet, a database VM next door).
+3. **Container ↔ VLAN / physical network** (legacy systems where each container needs its own MAC and IP on the real LAN).
+
+A different **network driver** is optimized for each one.
+
+## 3. The Container Network Model (CNM)
+
+Docker's networking is built on the open-source **Container Network Model (CNM)** — a small spec with **three building blocks**. Once you know these three nouns, every Docker networking diagram makes sense.
+
+| Block        | What it is                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Sandbox**  | An isolated network stack: Ethernet interfaces, ports, routing table, DNS config. **One per container.** Backed by a Linux network namespace.    |
+| **Endpoint** | A virtual network interface. **Connects a sandbox to a network.** Think "a virtual ethernet cable."                                              |
+| **Network**  | A software implementation of a switch (802.1d bridge). **Endpoints that share a network can talk to each other.**                                |
+
+```mermaid
+flowchart LR
+    subgraph CTR1["Container 1"]
+        S1[Sandbox]
+        E1[Endpoint]
+        S1 --- E1
+    end
+    subgraph CTR2["Container 2"]
+        S2[Sandbox]
+        E2[Endpoint]
+        S2 --- E2
+    end
+    NET[("Network A<br/>(virtual switch)")]
+    E1 --- NET
+    E2 --- NET
+```
+
+<Callout type="info" emoji="🧠">
+  **Rule:** if two endpoints are on the **same network**, their containers can talk. If they aren't, they can't — unless you connect a second endpoint or set up port mapping.
+</Callout>
+
+A single container **can** have multiple endpoints, one per network — that's how you front-end / back-end isolate tiers.
+
+📚 **Reference:** [CNM design spec on GitHub](https://github.com/docker/libnetwork/blob/master/docs/design.md)
+
+## 4. `libnetwork` and Drivers
+
+```mermaid
+flowchart TB
+    APP["Docker daemon"]
+    LN["libnetwork<br/>(control + management plane)"]
+    subgraph DRIVERS["Drivers (data plane)"]
+        BR[bridge]
+        MV[macvlan]
+        HO[host]
+        NO[none]
+        EXT["3rd-party plugins"]
+    end
+    APP --> LN --> DRIVERS
+```
+
+- **`libnetwork`** is Docker's Go implementation of CNM. It runs **inside `dockerd`** and handles the **control plane** (which container is on which network) and **management plane** (creating, inspecting, deleting networks).
+- **Drivers** implement the **data plane** — the actual packets-on-the-wire bit. Each driver is specialized for one scenario.
+
+<Callout type="info" emoji="✈️">
+  Think of `libnetwork` as the airline's reservation system and the drivers as the actual aircraft. Same passengers (containers), very different vehicles.
+</Callout>
+
+## 5. The Built-in Single-Host Network Drivers
+
+| Driver          | When to use                                                                                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`bridge`**    | The default. Containers on the same host talk to each other; outside world reached via port mapping.                                               |
+| **`host`**      | The container shares the host's network namespace — no isolation, no port mapping. Fastest, least isolated.                                        |
+| **`none`**      | No networking at all. The container has only `lo`. For totally offline jobs.                                                                       |
+| **`macvlan`**   | The container gets its **own MAC and IP on the physical LAN** — looks like a real machine to the rest of the network. For "lift-and-shift" legacy systems. |
+
+On Windows you'll also see `nat`, `transparent`, and `l2bridge` — the Windows counterparts of `bridge` and `macvlan`.
+
+Third parties can publish **remote drivers / plugins** (Weave, Calico, Cilium, Flannel, …) — `docker plugin install` adds them.
+
+## 6. The `docker network …` Command Namespace
+
+Same idea as `docker image` and `docker container`: a clean namespace for all network operations.
+
+```bash
+docker network ls           # list all networks on this host
+docker network create       # create a new network
+docker network inspect      # full JSON for a network
+docker network rm           # delete one or more networks
+docker network prune        # delete all unused networks
+docker network connect      # attach a running container to another network
+docker network disconnect   # detach a container from a network
+```
+
+A fresh Docker install already gives you three networks:
+
+```bash
+$ docker network ls
+NETWORK ID     NAME      DRIVER    SCOPE
+8e72…          bridge    bridge    local      ← the default
+a01b…          host      host      local
+df09…          none      null      local
+```
+
+## 7. The Default `bridge` Network
+
+Every fresh Linux install has a default bridge called `bridge` (sometimes called `docker0` at the kernel level). On the host, it shows up as a Linux bridge interface:
+
+```bash
+ip link show docker0
+```
+
+Any container started **without** `--network` is attached to this bridge.
+
+```mermaid
+flowchart TB
+    subgraph HOST["Docker host"]
+        D0[("docker0<br/>Linux bridge<br/>172.17.0.1/16")]
+        C1["Container A<br/>172.17.0.2"] --- D0
+        C2["Container B<br/>172.17.0.3"] --- D0
+        D0 --- NIC[Host NIC eth0] --- INT[(Outside world)]
+    end
+```
+
+<Callout type="warning" emoji="⚠️">
+  **The default `bridge` does not do DNS.** Containers attached to it can only reach each other by **IP address**, not by name. That's the single biggest reason to **always create your own user-defined bridge** for real work.
+</Callout>
+
+## 8. User-defined Bridge Networks — What You Actually Use
+
+Create one with a single command:
+
+```bash
+docker network create -d bridge localnet
+```
+
+`-d bridge` (the driver) is optional here — `bridge` is the default. Then attach containers to it:
+
+```bash
+docker container run -d --name c1 --network localnet alpine sleep 1d
+docker container run -it --name c2 --network localnet alpine sh
+```
+
+Now from inside `c2`:
+
+```bash
+ping c1     # works — DNS resolves c1 to its IP on localnet
+```
+
+User-defined bridges give you everything the default bridge doesn't:
+
+| Feature                                | Default `bridge` | User-defined bridge |
+| -------------------------------------- | ---------------- | ------------------- |
+| Containers on it can talk              | ✅               | ✅                  |
+| **DNS resolution by container name**   | ❌               | ✅                  |
+| Automatic `--net-alias` support        | ❌               | ✅                  |
+| Cleaner isolation between apps         | ❌               | ✅                  |
+| Hot-attach with `docker network connect` | partial        | ✅                  |
+
+The rule of thumb is **one user-defined bridge per app**. Your `frontend` and `api` and `db` go on `myapp-net`; some other app's containers go on `otherapp-net` — they can't see each other unless you explicitly attach.
+
+## 9. DNS and Service Discovery on a Bridge
+
+On any **user-defined** network, every container is automatically registered in Docker's embedded DNS server under its **container name** and any `--network-alias` you supplied:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as c2 (app)
+    participant R as Container DNS resolver<br/>(127.0.0.11)
+    participant D as Embedded DNS<br/>inside dockerd
+    App->>R: gethostbyname("c1")
+    R->>D: query c1
+    D-->>R: 172.18.0.2
+    R-->>App: 172.18.0.2
+    App->>App: TCP connect 172.18.0.2:8080
+```
+
+Every container's `/etc/resolv.conf` is set to `nameserver 127.0.0.11` — a stub on the loopback that forwards into `dockerd`'s embedded DNS. That's why `ping c1` and `curl http://api:8080` just work, with no extra config.
+
+```bash
+# Container c2, on localnet:
+ping c1                        # → resolves
+curl http://c1:8080/health     # → resolves and connects
+```
+
+## 10. Port Mapping — `-p` / `--publish`
+
+Containers on a bridge can talk to **each other** and **out** to the internet, but the outside world can't reach **in** without explicit port publishing.
+
+```mermaid
+flowchart LR
+    INET[(Browser on the internet)]
+    HP[Host:5000]
+    CP[Container:80 nginx]
+    INET --> HP -->|-p 5000:80| CP
+```
+
+```bash
+docker container run -d --name web \
+    --network localnet \
+    --publish 5000:80 \
+    nginx
+```
+
+| Token                                | Meaning                                                              |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| `--publish 5000:80` (or `-p 5000:80`)| Forward `host:5000` → `container:80`                                 |
+| Default protocol                     | TCP. Append `/udp` (e.g. `-p 53:53/udp`) for UDP.                    |
+| `-P` (uppercase)                     | Publish **all** `EXPOSE`d ports to **random** high ports on the host. |
+
+Verify and inspect:
+
+```bash
+docker port web          # → 80/tcp -> 0.0.0.0:5000
+docker container ls      # → 0.0.0.0:5000->80/tcp
+```
+
+<Callout type="info" emoji="🧠">
+  **`EXPOSE` documents, `-p` publishes.** They are different things — see the [Dockerfile guide](/commands/dockerfile). A container without `-p` is reachable from other containers on the same bridge, but not from your laptop's browser.
+</Callout>
+
+## 11. The `host` Network — Share the Host's Stack
+
+```bash
+docker container run -d --network host nginx
+```
+
+With `--network host`, the container does **not get its own network namespace** — it uses the host's directly. Consequences:
+
+- `localhost` inside the container **is** the host.
+- Port mapping (`-p`) is **ignored** — the container's `EXPOSE 80` literally listens on the host's `:80`.
+- No isolation, no overhead — fastest networking you can get.
+- Two containers using `host` networking **can't both bind the same port**.
+- **Linux only**: Docker Desktop on Mac/Windows fakes this differently.
+
+Use it for performance-sensitive sidecars (monitoring agents, packet sniffers) where the bridge's NAT hop is too expensive.
+
+## 12. The `none` Network — Total Isolation
+
+```bash
+docker container run --network none alpine ip addr
+```
+
+The container has only `lo` (loopback). No `eth0`, no DNS, no outside world. Useful for:
+
+- Batch jobs that should never touch the network.
+- Security tests where you want to confirm an app fails closed when offline.
+- Sandboxes for untrusted code.
+
+## 13. `macvlan` — Give Containers a Real LAN IP
+
+`bridge` containers sit behind a NAT — the LAN sees one IP (the host), not the container. **`macvlan`** changes that: each container gets its **own MAC and its own IP on the physical LAN**. To the rest of the network it looks like a separate machine.
+
+```mermaid
+flowchart TB
+    LAN[("Physical LAN<br/>10.0.0.0/24")]
+    SW[Switch / router]
+    HOST["Docker host"]
+    subgraph C["macvlan100 network"]
+        M1["Container A<br/>10.0.0.10<br/>(its own MAC)"]
+        M2["Container B<br/>10.0.0.11<br/>(its own MAC)"]
+    end
+    LAN --- SW --- HOST
+    HOST --- M1
+    HOST --- M2
+```
+
+The classic use case is **partially containerized apps** — half the system is still legacy VMs, and those VMs expect to discover services on the same L2 subnet.
+
+Create a `macvlan` network:
+
+```bash
+docker network create -d macvlan \
+    --subnet=10.0.0.0/24 \
+    --ip-range=10.0.0.0/25 \
+    --gateway=10.0.0.1 \
+    -o parent=eth0.100 \
+    macvlan100
+```
+
+| Flag                       | Why                                                    |
+| -------------------------- | ------------------------------------------------------ |
+| `--subnet`, `--gateway`    | Must match the real LAN                                |
+| `--ip-range`               | Range Docker is allowed to assign from                 |
+| `-o parent=eth0.100`       | The host NIC (or VLAN sub-interface) to attach to      |
+
+Then run containers on it:
+
+```bash
+docker container run -d --name mactainer1 --network macvlan100 alpine sleep 1d
+```
+
+<Callout type="warning" emoji="⚠️">
+  **`macvlan` requires the host NIC to be in promiscuous mode**, which most cloud providers (AWS, Azure, GCP) **don't allow** on their virtual NICs. It's a powerful tool, but mostly for bare-metal / on-prem deployments.
+</Callout>
+
+The Windows equivalent driver is **`transparent`**.
+
+## 14. Service Discovery on a Network
+
+<Callout type="info" emoji="🧭">
+  Service discovery lets containers **locate each other by name** instead of by IP.
+</Callout>
+
+Two important rules:
+
+1. **Service discovery is network-scoped.** A container on network `A` cannot resolve names on network `B`. To talk, both must share a network.
+2. **Every container on a user-defined network is registered automatically** — by its name and any `--network-alias`.
+
+```mermaid
+flowchart TB
+    subgraph NET["network: app-net"]
+        FE["frontend"] -->|"http://api:8080"| API["api"]
+        API -->|"postgres://db:5432"| DB["db"]
+    end
+```
+
+That diagram is the entire pitch: name your containers, put them on the same user-defined network, and your application code can use **service names as hostnames**. No more shipping IP addresses in config files.
+
+## 15. Custom DNS — `--dns` and `--dns-search`
+
+Need to override the container's resolver — e.g. to use Google's DNS, or to add a search domain so `api` resolves to `api.example.com`?
+
+```bash
+docker container run -it --name c1 \
+    --dns 8.8.8.8 \
+    --dns-search example.com \
+    alpine sh
+```
+
+| Flag                      | Effect                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| `--dns <ip>`              | Set an external DNS server (overrides the default `127.0.0.11`)                 |
+| `--dns-search <domain>`   | Append a search domain to short names                                           |
+| `--dns-option <opt>`      | Add an option to `/etc/resolv.conf` (e.g. `ndots:2`)                            |
+
+You can also set these defaults daemon-wide in `/etc/docker/daemon.json`.
+
+## 16. Connecting a Container to Multiple Networks
+
+Real apps usually want isolation between tiers — the public-facing `frontend` shouldn't see the `db` directly. Solution: **two networks, one container in both.**
+
+```bash
+docker network create frontend-net
+docker network create backend-net
+
+docker container run -d --name api \
+    --network frontend-net \
+    nginx
+docker network connect backend-net api          # hot-attach the second network
+
+docker container run -d --name db \
+    --network backend-net \
+    postgres
+
+docker container run -d --name web \
+    --network frontend-net \
+    nginx
+```
+
+```mermaid
+flowchart TB
+    subgraph FE["frontend-net"]
+        WEB[web] --- API[api]
+    end
+    subgraph BE["backend-net"]
+        API2[api] --- DB[db]
+    end
+    API -.-> API2
+```
+
+Now:
+
+- `web` can reach `api` (both on `frontend-net`).
+- `api` can reach `db` (both on `backend-net`).
+- `web` **cannot** reach `db`. ✅
+
+To detach again:
+
+```bash
+docker network disconnect backend-net api
+```
+
+## 17. Cheat Sheet
+
+| Command                                                              | What it does                                              |
+| -------------------------------------------------------------------- | --------------------------------------------------------- |
+| `docker network ls`                                                  | List all networks                                         |
+| `docker network create [-d driver] name`                             | Create a network (default driver = `bridge`)              |
+| `docker network inspect name`                                        | Full JSON (driver, subnet, gateway, attached containers, …)|
+| `docker network rm name`                                             | Delete one or more networks                               |
+| `docker network prune`                                               | Delete all unused networks                                |
+| `docker network connect net container`                               | Hot-attach a running container to a network               |
+| `docker network disconnect net container`                            | Detach                                                    |
+| `docker container run --network net …`                               | Start a container on a specific network                   |
+| `docker container run --network host …`                              | Share the host's network stack                            |
+| `docker container run --network none …`                              | No networking                                             |
+| `docker container run -p H:C image`                                  | Publish host port H → container port C                    |
+| `docker container run -P image`                                      | Publish all `EXPOSE`d ports to random host ports          |
+| `docker container run -p 53:53/udp image`                            | Publish UDP (default is TCP)                              |
+| `docker container run --dns 8.8.8.8 …`                               | Custom DNS server                                         |
+| `docker port container`                                              | Show port mappings of a container                         |
+| `docker network create -d macvlan --subnet … -o parent=… name`       | Containers on the physical LAN                            |
+
+## 18. Key Takeaways
+
+1. **CNM = Sandbox + Endpoint + Network.** A container is a sandbox, an endpoint connects it to a network, and "on the same network = can talk."
+2. **`libnetwork`** runs inside `dockerd` and does the control/management plane; **drivers** (`bridge`, `host`, `none`, `macvlan`) do the data plane.
+3. **Always create your own user-defined bridge** — the default `bridge` has no DNS. With a user-defined bridge, `ping <container-name>` just works.
+4. **`-p H:C` publishes**; **`EXPOSE` only documents**. Without `-p`, only other containers on the same network can reach you.
+5. **`host` networking** is fastest but unstable for multi-container hosts (port conflicts, no isolation). **`none`** is total isolation.
+6. **`macvlan`** gives a container its own MAC/IP on the real LAN — great on-prem, blocked by most clouds.
+7. **Service discovery is network-scoped** — use one network per logical app, and `--network-alias` for stable service names.
+8. **Tier-isolate with multiple networks** — `frontend-net` for public, `backend-net` for data. Attach the API to both; the web tier can't reach the DB. Defense in depth, for free.

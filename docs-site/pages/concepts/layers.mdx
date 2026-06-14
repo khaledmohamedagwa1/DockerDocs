@@ -1,0 +1,117 @@
+---
+title: Layers
+description: How containers borrow the base disk + differential disk trick from VMs.
+---
+
+import { Callout } from 'nextra/components'
+
+# But *How* Do We Actually Build One?
+
+Sharing the kernel is the **idea**. Now we need a practical way to actually **package** an app + only the user-mode bits it needs — and to do it **efficiently**, especially when we have dozens or hundreds of containers.
+
+It turns out the answer has a very close cousin in the **VM world** that's worth understanding first: **base disks** and **differential disks**.
+
+## A Quick Detour: Base Disks and Differential Disks in VMs
+
+In the Hyper-V / Windows VM world, virtual disks come in two flavors that matter here:
+
+### Base / Template Disk — `.vhd` (or `.vhdx`)
+
+Imagine you want a "standard web server" VM. You do it once, properly:
+
+1. Create a VM.
+2. Install the OS.
+3. Install IIS / Nginx, the .NET runtime, common tooling, monitoring agents, your standard config.
+4. Shut it down and **save that virtual disk as a template**.
+
+That saved `.vhd` file is called the **base disk** (also called the *template disk* or *base image*).
+
+### The Naive Approach: Just Copy the `.vhd`
+
+When you need 30, 40, 100 of these web servers, the obvious move is: *"just copy the .vhd file 30 times."*
+
+It works — but it's **wasteful**:
+
+- Each copy is a **full duplicate** of the whole disk (maybe 20–40 GB each).
+- 40 copies = hundreds of GB of duplicated bytes, even though 99% of the content is **identical**.
+- Patching the base means re-copying or re-patching 40 separate disks.
+
+There's a better way.
+
+### The Better Way: Differential Disks — `.avhd`
+
+Instead of duplicating the base, you create a **differential disk** (in Hyper-V, an `.avhd` / `.avhdx`) **on top of** the base:
+
+- The base `.vhd` stays **read-only** and is shared.
+- Each VM gets its own `.avhd` that contains **only its differences** from the base.
+- When the VM reads a block, the system first looks in the `.avhd`; if it's not there, it falls back to the base `.vhd`.
+- When the VM writes, the changed block lands in the **`.avhd`, not in the base**.
+
+The total disk footprint is now:
+
+<Callout type="info" emoji="🧮">
+  `1 × base .vhd` (shared)  **+**  `N × small .avhd` (per VM, only the diffs)
+</Callout>
+
+![Differential disks: one shared base VHD with small AVHD differencing disks and snapshot layers on top](/assets/differential-disks.svg)
+
+You also get neat side effects:
+
+- **Snapshots** — take a snapshot, you get *another* differencing layer on top of the current one. Snapshot again, another layer on top. You can stack many.
+- **Revert** — to go back, you just drop the top differencing layer; the layers underneath are untouched.
+- **Storage efficiency** — instead of duplicating 30 GB × 40 VMs, you store the 30 GB **once** and only pay for what each VM actually changes.
+
+This **base + differential + snapshots** pattern is the key idea to remember — because **containers use almost exactly the same pattern**, just at the application level instead of the disk level.
+
+## The Same Idea, Now in Containers
+
+Bring this back to our container problem:
+
+- We said containers **share the host's kernel**.
+- The host kernel is **one and only one** per machine — *one Linux kernel for Linux hosts, one Windows kernel for Windows hosts*.
+- An app, however, still needs **some** of the user-mode world to actually run: a few system commands, libraries, runtimes, maybe a service or daemon.
+- Different apps need **different** user-mode pieces (a .NET app vs a Node app vs an Nginx server want very different things).
+
+So containers do exactly what VMs did with disks — but with **image layers** instead of `.vhd` / `.avhd`:
+
+1. Start from a **base image** — a minimal slice of user-mode (just the bits a typical app of this family needs): e.g. `ubuntu:22.04`, `alpine`, `debian-slim`, `mcr.microsoft.com/dotnet/aspnet:8.0`.
+2. **Add a layer** on top with the **runtime / framework / system packages** the app needs (e.g. install Node.js, or the JDK, or specific shared libraries).
+3. **Add another layer** with **your application's dependencies** (e.g. `npm install`, `dotnet restore`, `pip install`).
+4. **Add a final layer** with **your application code** itself.
+
+Each step on top is its own **read-only layer**, sitting on the one below it — exactly like an `.avhd` sitting on top of a `.vhd`.
+
+![Container image layers: base image, runtime, dependencies, and app code stacked above the host kernel](/assets/container-image-layers.svg)
+
+## Why This Is So Efficient
+
+The layered model is what makes containers feel almost free at scale:
+
+- **Layers are shared between images.** If 30 of your containers all start from the same base image and same runtime layer, those layers are **stored once** on the host and **reused** by all 30.
+- **Pulling a new image only downloads the layers you don't already have.** Pushed a new build of your app? Only the top "your code" layer changes — everything else is already cached.
+- **Builds are cached layer by layer.** If you didn't change your dependencies, the dependency layer is reused from cache and the build is dramatically faster.
+- **Read-only base + thin writable top** mirrors the **base `.vhd` + `.avhd`** model — you keep storage and memory usage tiny per container.
+
+## VM Disks ↔ Container Images — Side by Side
+
+| VM World                        | Container World                                  |
+| ------------------------------- | ------------------------------------------------ |
+| Base / template disk (`.vhd`)   | Base image (`ubuntu`, `alpine`, `aspnet`, …)     |
+| Differential disk (`.avhd`)     | Each additional image layer (runtime, deps, app) |
+| One base + many `.avhd` per VM  | One base image + many layers per container image |
+| Snapshots stacked on top        | New image tags / versions = new layers on top    |
+| Revert by dropping the top diff | Roll back by running an older image tag          |
+| Share base disk across many VMs | Share base image layers across many containers   |
+
+## So the Recipe Is
+
+<Callout type="info" emoji="📜">
+  1. Take the host's **kernel** (already there, shared).
+  2. Stack only the **user-mode pieces** the app actually needs — as **layers**.
+  3. Put **your app** on the top layer.
+  4. Run it.
+</Callout>
+
+That's a container image. That's how we ship "the app + just its dependencies" — without ever shipping an entire OS.
+
+Next: how all of this finally clicks together → [Image vs Container](/concepts/image-vs-container).

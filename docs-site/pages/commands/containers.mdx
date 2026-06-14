@@ -1,0 +1,472 @@
+---
+title: Working with Containers
+description: Lifecycle, listing, naming, exec, inspect — the docker container namespace.
+---
+
+import { Callout } from 'nextra/components'
+
+# Docker Containers
+
+The runtime side: how to start, list, exec into, stop, and clean up containers.
+
+## 1. What is a container?
+
+A **container is the runtime instance of an image**. If an image is the "stopped VM template," a container is the **template booted into a process**.
+
+- A single image can spawn **many containers**, each independent of the others.
+- Containers **share the host's OS/kernel** instead of bundling their own — that's why they start in milliseconds and weigh megabytes, not gigabytes.
+- A container's lifecycle is **tied to its main process (PID 1)**: when that process exits, the container exits with it.
+
+```mermaid
+flowchart LR
+    IMG[(nginx:latest<br/>image — read-only)]
+    C1[Container A<br/>PID 1 = nginx]
+    C2[Container B<br/>PID 1 = nginx]
+    C3[Container C<br/>PID 1 = nginx]
+    IMG -->|docker run| C1
+    IMG -->|docker run| C2
+    IMG -->|docker run| C3
+```
+
+The three commands you'll use 80% of the time:
+
+```bash
+docker container run <image> [command]    # create + start a new container
+docker container stop <name|id>           # stop a running container
+docker container rm  <name|id>            # delete it for good
+```
+
+Quick examples:
+
+```bash
+docker container run -it ubuntu /bin/bash
+docker container run -it alpine:latest sleep 10
+```
+
+<Callout type="info">
+  For the deeper "containers vs VMs / OCI" discussion, see the [concepts track](/concepts/what-is-a-container).
+</Callout>
+
+## 2. The `docker container …` Command Namespace
+
+Everything that has to do with **containers** lives under the **`docker container`** namespace:
+
+```bash
+docker container run        docker container create     docker container start
+docker container stop       docker container kill       docker container restart
+docker container ls         docker container rm         docker container exec
+docker container logs       docker container inspect    docker container stats
+docker container commit     docker container diff       docker container pause
+```
+
+<Callout type="info">
+  Same idea as `docker image`: there are older shortcuts (`docker ps`, `docker stop`, `docker rm`) that still work, but the namespaced form is clearer because it tells you **which kind of object** you're acting on.
+</Callout>
+
+## 3. Under the Hood — What `docker run` Actually Does
+
+```bash
+docker container run -it ubuntu:latest
+```
+
+What actually happens when you press Enter:
+
+1. The Docker **client** POSTs the request to the Docker API on the local socket `/var/run/docker.sock`.
+2. The Docker **daemon** checks the **local image store** for `ubuntu:latest`. If it's not there, it pulls it from Docker Hub.
+3. The daemon asks **`containerd`** to manage the container's lifecycle.
+4. `containerd` asks **`runc`** to create the container — namespaces, cgroups, rootfs, the works.
+5. Once the child process is alive, `runc` exits; `containerd` keeps supervising.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as You (CLI)
+    participant D as dockerd
+    participant CT as containerd
+    participant R as runc
+    participant K as Linux kernel
+    U->>D: docker container run -it ubuntu:latest
+    D->>D: image present locally? if not, pull
+    D->>CT: create container request
+    CT->>R: fork runc (OCI runtime spec)
+    R->>K: setup namespaces + cgroups + rootfs
+    K-->>R: container process started (PID 1)
+    R-->>CT: ok, parent exits
+    CT-->>D: container is up
+    D-->>U: attached TTY → root@<id>:/#
+```
+
+### What the flags mean
+
+```bash
+docker container run -it ubuntu:latest /bin/bash
+```
+
+| Flag / arg             | Meaning                                                     |
+| ---------------------- | ----------------------------------------------------------- |
+| `-i`                   | **Interactive** — keep STDIN open even if not attached      |
+| `-t`                   | Allocate a **pseudo-TTY**                                   |
+| `ubuntu:latest`        | The image to run                                            |
+| `/bin/bash`            | The command to run **as PID 1** inside the container        |
+| `root@50949b614477:/#` | The container's shell prompt — the hostname is its short ID |
+
+<Callout type="info" emoji="🧠">
+  Run `ps -elf` inside the container — you'll see that `bash` is **PID 1**. Everything else you spawn is its child.
+</Callout>
+
+## 4. `run` Is Several Commands in One
+
+`docker container run` is a **convenience command**. Behind the scenes it does **several discrete operations** in sequence:
+
+```text
+docker container run image
+        │
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│ 1. Look for the image locally                             │
+│      → if missing, docker image pull <image>              │
+│ 2. docker container create <image>                        │
+│      → produces a CREATED container with a fresh ID       │
+│ 3. docker container start <container-id>                  │
+│      → PID 1 starts → state becomes RUNNING               │
+│ 4. (optional) attach STDIN/STDOUT/STDERR to your terminal │
+│      → only when you use -it (interactive) or -a (attach) │
+└───────────────────────────────────────────────────────────┘
+```
+
+So `docker container run -it alpine` is roughly equivalent to:
+
+```bash
+docker image pull alpine                  # only if needed
+docker container create -it alpine        # → returns a container ID
+docker container start <id>
+docker container attach <id>              # to actually see/use the shell
+```
+
+You'd almost never type those four lines by hand, but knowing they're all in there explains a lot:
+
+- Why **the first run of a new image is slow** (the `pull` step) but later runs are fast.
+- Why **`docker container ls -a` shows new containers** even from quick `run` commands — every `run` creates one.
+- Why you can split the steps when you need fine control: e.g. `create` first to attach networks/volumes, then `start` later.
+- Why **flags like `-p`, `-v`, `--name`, `--network` only work on `run` or `create`** (they shape the container *at creation time*), while flags like `--restart` can also be changed later with `docker container update`.
+
+### Mental model
+
+<Callout type="info" emoji="🧠">
+  **`run` = `pull` (if needed) + `create` + `start` + (optional) `attach`**
+
+  Think of it the same way you'd think of `git clone` — it's not a primitive command, it's a *bundle* of `init` + `remote add` + `fetch` + `checkout` that the tool exposes as one line because that's how you'll use it 95% of the time.
+</Callout>
+
+### The three pieces on their own
+
+```bash
+docker container create --name web nginx        # prepare, don't start
+docker container start  web                     # bring it to life
+docker container run    -d --name web nginx     # do both in one shot
+```
+
+- **`create`** — image is unpacked, namespaces are laid out, networks/volumes can be attached, but **PID 1 has not started**. State = `created`.
+- **`start`** — actually starts PID 1. State = `running`.
+- **`run`** — the everyday shortcut: pull + create + start, all in one.
+
+## 5. The Container Lifecycle
+
+A container moves through a small set of states:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Created: docker container create
+    Created --> Running: docker container start
+    [*] --> Running: docker container run
+    Running --> Paused: docker container pause
+    Paused --> Running: docker container unpause
+    Running --> Exited: process exits / stop
+    Exited --> Running: docker container start
+    Exited --> [*]: docker container rm
+    Running --> [*]: docker container rm -f
+```
+
+### Status values you'll see in `docker container ls -a`
+
+| Status         | Meaning                                                                                                                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **created**    | Container is **prepared** (image extracted, namespaces set up) but PID 1 **hasn't been started yet**.                                           |
+| **running**    | PID 1 is alive — the container is doing work.                                                                                                   |
+| **paused**     | All processes inside are **frozen** (`SIGSTOP`). They're alive but not executing.                                                               |
+| **restarting** | Docker is in the middle of restarting it (common with `--restart=on-failure`).                                                                  |
+| **exited (N)** | PID 1 has terminated with exit code `N`. The container is stopped but its filesystem and metadata are still on disk — and can be started again. |
+| **dead**       | Cleanup failed (rare — usually after a daemon crash). Needs `rm`.                                                                               |
+
+### Lifecycle commands
+
+```bash
+docker container run     <image>     # create + start
+docker container stop    <name|id>   # graceful stop (SIGTERM → wait → SIGKILL)
+docker container kill    <name|id>   # immediate SIGKILL
+docker container start   <name|id>   # restart an Exited container
+docker container restart <name|id>   # stop + start
+docker container pause   <name|id>   # SIGSTOP every process inside
+docker container unpause <name|id>   # resume
+docker container rm      <name|id>   # delete (only when stopped)
+docker container rm -f   <name|id>   # force-delete a running one
+docker container prune               # bulk delete all stopped containers
+```
+
+## 6. `docker container ls` and the `-a` Switch
+
+```bash
+docker container ls
+```
+
+**Purpose:** List the **currently running containers** on this host — name, image, command, status, ports, container ID.
+
+### The `-a` / `--all` switch
+
+```bash
+docker container ls -a
+```
+
+**Shows all containers — running *and* stopped.**
+
+| Without `-a`                | With `-a`                                              |
+| --------------------------- | ------------------------------------------------------ |
+| Only **running** containers | **All** containers — running, stopped, exited, created |
+
+After you `exit` from an interactive container, it disappears from `docker container ls` but stays visible in `docker container ls -a` with a status like `Exited (0)`. That's how you find — and clean up — leftover stopped containers.
+
+Useful companions:
+
+```bash
+docker container ls -q       # IDs only — perfect for piping into rm/stop
+docker container ls -aq      # IDs of every container, running or not
+docker container ls -s       # add "SIZE" column (writable layer footprint)
+docker container ls --filter status=exited
+```
+
+## 7. Naming Containers
+
+By default Docker invents a friendly random name (`gallant_einstein`, `priceless_jepsen`, …). You almost always want to choose your own with `--name`:
+
+```bash
+docker container run --name sawsan -it ubuntu:latest /bin/bash
+```
+
+Why bother:
+
+- Easier to stop / restart / exec into later.
+- Predictable hostnames inside user-defined networks (containers can resolve each other by name).
+- Cleaner logs and `docker ps` output.
+
+<Callout type="info">
+  Names must be **unique on the host** — you can't have two containers called `sawsan` at the same time, even if one is stopped.
+</Callout>
+
+## 8. Specifying a Command to Run Inside
+
+Every image has a **default command** set in its Dockerfile (via `CMD` / `ENTRYPOINT`). Anything you put **after the image name** on `run` **overrides** that default:
+
+```bash
+docker container run alpine ls /              # run "ls /" instead of the default
+docker container run alpine echo hello
+docker container run -it alpine sh            # start an interactive shell
+docker container run -it ubuntu bash          # start Bash in Ubuntu
+```
+
+So the pattern is:
+
+```text
+docker container run [flags] <image> [command-to-run-inside]
+```
+
+### How to know which shells / tools exist inside
+
+Different base images ship with different toolboxes:
+
+| Image                   | Available shell(s)                                      |
+| ----------------------- | ------------------------------------------------------- |
+| **`alpine`**            | `sh` (BusyBox) — **no `bash`** by default               |
+| **`debian` / `ubuntu`** | both `sh` and `bash`                                    |
+| **`distroless`**        | essentially no shell at all (intentional, for security) |
+
+To **explore what's inside** an image:
+
+```bash
+# list the shells the system knows about
+docker container run --rm alpine cat /etc/shells
+
+# list everything in /bin and /usr/bin
+docker container run --rm alpine ls /bin /usr/bin
+
+# check whether a specific tool exists
+docker container run --rm alpine which bash      # empty → not installed
+docker container run --rm ubuntu  which bash     # /bin/bash
+
+# open whatever shell is there
+docker container run -it alpine sh               # Alpine → use sh
+docker container run -it ubuntu bash             # Ubuntu/Debian → bash works
+```
+
+<Callout type="info">
+  Rule of thumb: try `bash` first, fall back to `sh` if it's not there. `sh` is **almost always** present.
+</Callout>
+
+The `--rm` flag in those examples auto-removes the container the moment it exits — perfect for throwaway one-liners.
+
+## 9. Writing Data Inside a Container (and why you shouldn't)
+
+You *can* write data inside a running container:
+
+```bash
+# Inside the container shell
+cd /tmp
+echo "Jan 25th, the day Egypt stood still" > newfile
+ls -l
+cat newfile
+```
+
+Stop the container, start it again, and reattach — the file is still there:
+
+```bash
+docker container stop  sawsan
+docker container start sawsan
+docker container exec -it sawsan bash
+cat /tmp/newfile
+```
+
+But here's the catch:
+
+<Callout type="warning" emoji="⚠️">
+  **Two important notes:**
+  1. The data lives on the **Docker host's local filesystem**. If the host fails, the data is gone.
+  2. Containers are designed to be **immutable**. Writing application data into the container's writable layer is an anti-pattern.
+</Callout>
+
+The right answers (covered in later sections):
+
+- **Volumes** — Docker-managed storage that outlives the container.
+- **Bind mounts** — mount a host directory into the container.
+- **`tmpfs` mounts** — RAM-backed, ephemeral by design.
+
+## 10. Inspecting Containers — `Cmd` vs `Entrypoint`
+
+Images embed a **default command** that runs when you start a container without overriding it. Look at it with:
+
+```bash
+docker image inspect <image>
+docker container inspect <name|id>
+```
+
+In the JSON you'll see one (or both) of:
+
+- **`Cmd`** — the default command line. **Easy to override** by passing args after the image name on `docker run`.
+- **`Entrypoint`** — a fixed prefix. Anything you append on the command line becomes **arguments to `Entrypoint`**, not a replacement.
+
+Concretely:
+
+```bash
+# nginx:latest has Cmd ["nginx", "-g", "daemon off;"]
+docker container run nginx                          # runs nginx
+docker container run nginx echo hello               # OVERRIDES Cmd → runs echo
+
+# Imagine an image with Entrypoint ["python", "app.py"]
+docker container run myapp --debug                  # runs: python app.py --debug
+```
+
+Rule of thumb when building your own images:
+
+- Use **`ENTRYPOINT`** for the "what the container *is*" (e.g. `["python", "app.py"]`).
+- Use **`CMD`** for the default arguments that users may override (e.g. `["--port", "8080"]`).
+
+## 11. Worked Example — SQL Server in a Container
+
+From the [Microsoft SQL Server image on Docker Hub](https://hub.docker.com/_/microsoft-mssql-server):
+
+```bash
+docker run -e "ACCEPT_EULA=Y" \
+           -e "SA_PASSWORD=P@ssw0rd" \
+           -e "MSSQL_PID=Express" \
+           -p 1433:1433 \
+           -d mcr.microsoft.com/mssql/server:2019-latest
+```
+
+| Flag                    | What it does                                        |
+| ----------------------- | --------------------------------------------------- |
+| `-e KEY=VAL`            | Set an environment variable inside the container    |
+| `-p 1433:1433`          | Map the SQL Server port to the host                 |
+| `-d`                    | Detached                                            |
+| `mcr.microsoft.com/...` | Image lives on Microsoft's registry, not Docker Hub |
+
+<Callout type="info" emoji="🧠">
+  Whole production-grade services — databases, message brokers, search engines — boot in **seconds** from a single line because the image already contains a vetted, configured installation.
+</Callout>
+
+## 12. Tidying Up
+
+Force-delete every container on the host:
+
+```bash
+docker container rm $(docker container ls -aq) -f
+```
+
+Force-delete every image on the host:
+
+```bash
+docker image rm $(docker image ls -q) -f
+```
+
+Smarter cleanup (recommended):
+
+```bash
+docker container prune        # remove all stopped containers
+docker image prune -a         # remove all unused images
+docker system prune -a        # nuke unused containers + images + networks + build cache
+```
+
+<Callout type="info" emoji="💡">
+  `docker container ls -aq` returns just the IDs of **all** containers (running + stopped) — that's what makes the one-liner above sweep everything.
+</Callout>
+
+## 13. Cheat Sheet
+
+| Command                                             | What it does                                             |
+| --------------------------------------------------- | -------------------------------------------------------- |
+| `docker container run <image>`                      | Create + start a new container (= pull + create + start) |
+| `docker container run -it <image>`                  | Interactive + TTY (attach a shell)                       |
+| `docker container run -d <image>`                   | Detached (background)                                    |
+| `docker container run --name N <image>`             | Give it a friendly name                                  |
+| `docker container run -p H:C <image>`               | Publish host port `H` → container port `C`               |
+| `docker container run -e K=V <image>`               | Set environment variable inside container                |
+| `docker container run --rm <image>`                 | Auto-remove the container the moment it exits            |
+| `docker container run --init <image>`               | Use `tini` as PID 1 (zombies + signals handled)          |
+| `docker container run --restart <policy> <image>`   | Apply a restart policy                                   |
+| `docker container create <image>`                   | Prepare a container without starting it                  |
+| `docker container start <name>`                     | Start a stopped or created container                     |
+| `docker container ls`                               | List **running** containers                              |
+| `docker container ls -a`                            | List **all** containers (incl. Exited / Created)         |
+| `docker container ls -aq`                           | Same, but just IDs (great for pipelines)                 |
+| `docker container stop <name>`                      | SIGTERM → wait → SIGKILL                                 |
+| `docker container kill <name>`                      | Immediate SIGKILL                                        |
+| `docker container restart <name>`                   | stop + start                                             |
+| `docker container pause / unpause`                  | Freeze / unfreeze all processes inside                   |
+| `docker container exec -it <name> bash`             | Run a new process (shell) inside a running container     |
+| `docker container inspect <name>`                   | Full JSON: config + runtime info                         |
+| `docker container logs <name>`                      | View stdout/stderr of PID 1                              |
+| `docker container stats`                            | Live CPU / mem / I/O for running containers              |
+| `docker container update --restart <policy> <name>` | Change restart policy without recreating                 |
+| `docker container diff <name>`                      | Show changed files in the writable layer (Git-style)     |
+| `docker container commit <name> <repo:tag>`         | Snapshot the container as a new image                    |
+| `docker container rm <name>`                        | Delete a stopped container                               |
+| `docker container rm -f <name>`                     | Force-delete a running container                         |
+| `docker container prune`                            | Bulk delete all stopped containers                       |
+| `Ctrl-P Ctrl-Q`                                     | Detach from a TTY without stopping the container         |
+
+## 14. Key Takeaways
+
+1. A **container** is a **running image** — a single isolated process tree that shares the host kernel.
+2. **PID 1 is the container.** See the [PID 1 page](/commands/pid-one) for everything that follows from this.
+3. **`run` is not one command** — it's `pull` (if needed) + `create` + `start` + optional `attach`.
+4. **`-a` is the "show me everything" switch** — `docker container ls -a` is where stopped containers go to be found and cleaned up.
+5. Use `-d` for services, `-it` for interactive sessions, `--name` for sanity, `-p` for networking, `-e` for config, `--rm` for throwaways.
+6. Containers are **immutable by design** — persist data with **volumes**, not by writing into the container filesystem.
+7. **Restart policies** for keeping services alive: see [Restart Policies](/commands/restart-policies).
